@@ -20,13 +20,15 @@ WINDOWS = os.name == "nt"
 def extract(archive, dest):
     if WINDOWS:
         subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                        "$ErrorActionPreference='Stop'; "
+                        "Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Archive') -Force; "
                         "Expand-Archive -LiteralPath $env:BOX_ZIP -DestinationPath $env:BOX_DEST"],
                        env={**os.environ, "BOX_ZIP": str(archive), "BOX_DEST": str(dest)}, check=True)
     else:
         subprocess.run(["ditto", "-x", "-k", str(archive), str(dest)], check=True)
 
 
-def check_run(stage, port, log, first):
+def check_run(stage, port, log, expected=None):
     env = {k: v for k, v in os.environ.items()
            if not k.upper().startswith(("BILI", "NODE_", "NPM_", "QQMUSIC_")) and k.upper() != "PATH"}
     if WINDOWS:
@@ -63,14 +65,23 @@ def check_run(stage, port, log, first):
             tracks = {row["title"]: row for row in state["music"]["localTracks"]}
             assert {"星轨", "雨后"} <= tracks.keys()
             assert client.open(root + "/media/" + tracks["星轨"]["id"]).read(4) == b"RIFF"
-            if first:
+            if expected is None:
                 assert not state["queue"]
                 data = json.dumps({"query": "星轨 SongBox", "requestId": "portable-smoke", "provider": "local"}).encode()
                 req = urllib.request.Request(root + "/api/v1/queue", data=data,
                       headers={"Content-Type":"application/json", "X-Songbox-Request":"1", "Origin":root})
-                assert 200 <= client.open(req).status < 300
+                with client.open(req) as resp:
+                    assert resp.status == 201
+                    sequence = json.load(resp)["seq"]
             state = json.load(client.open(root + "/api/v1/state"))
-            assert any(row["requestId"] == "portable-smoke" for row in state["queue"])
+            assert len(state["queue"]) == 1
+            row = state["queue"][0]
+            identity = (row["seq"], row["requestId"], row["query"])
+            if expected is None:
+                assert row["seq"] == sequence and row["requestId"] and row["query"] == "星轨 SongBox"
+            else:
+                assert identity == expected
+            return identity
         finally:
             if process.poll() is None:
                 if WINDOWS:
@@ -102,8 +113,8 @@ def main(archive):
             port = sock.getsockname()[1]
         log = Path(tmp) / "launcher.log"
         try:
-            check_run(stage, port, log, True)
-            check_run(stage, port, log, False)
+            entry = check_run(stage, port, log)
+            check_run(stage, port, log, entry)
         except Exception:
             print(log.read_text(encoding="utf-8", errors="replace") if log.exists() else "", flush=True)
             raise

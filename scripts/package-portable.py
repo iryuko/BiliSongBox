@@ -77,6 +77,16 @@ def build(output):
             raise RuntimeError("Building a release requires npm on PATH")
         subprocess.run([npm, "ci", "--omit=dev", "--ignore-scripts", "--no-bin-links",
                         "--no-audit", "--no-fund"], cwd=stage, check=True)
+        # ffprobe-static distributes every OS/CPU. Its loader selects only this target.
+        binaries = stage / "node_modules/ffprobe-static/bin"
+        host = "win32" if os_name == "win" else "darwin"
+        for system_dir in binaries.iterdir():
+            if system_dir.name != host:
+                shutil.rmtree(system_dir)
+            else:
+                for cpu_dir in system_dir.iterdir():
+                    if cpu_dir.name != arch:
+                        shutil.rmtree(cpu_dir)
         with zipfile.ZipFile(work / "package.zip", "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             for path in sorted(stage.rglob("*")):
                 if path.is_symlink():
