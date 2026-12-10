@@ -32,6 +32,11 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm test
+      - name: Test queue, log input and playback in Windows Edge
+        if: matrix.target == 'windows-x64'
+        env:
+          BILISONGBOX_CHROME_CHANNEL: msedge
+        run: node --test tests/browser/console.test.js tests/browser/settings.test.js
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: BiliSongBox-${{ matrix.target }}

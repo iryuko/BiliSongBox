@@ -32,7 +32,7 @@ def check_run(stage, port, log, expected=None):
     env = {k: v for k, v in os.environ.items()
            if not k.upper().startswith(("BILI", "NODE_", "NPM_", "QQMUSIC_")) and k.upper() != "PATH"}
     if WINDOWS:
-        system = Path(env["SystemRoot"]) / "System32"
+        system = Path(os.environ["SystemRoot"]) / "System32"
         env["PATH"] = os.pathsep.join(map(str, [system, system / "WindowsPowerShell/v1.0"]))
         cmd = [str(system / "cmd.exe"), "/d", "/c", "call 启动点歌机.cmd"]
     else:

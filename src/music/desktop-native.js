@@ -10,7 +10,7 @@ const offline = () => musicError('PROVIDER_UNAVAILABLE', 'Windows 客户端连�
 
 // A single PowerShell worker is shared across polling and commands; stdin EOF also closes it on server exit.
 function windowsWorker(env) {
-  const executable = path.win32.join(env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+  const executable = path.win32.join(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
   let worker, serial = 0, idleTimer;
   const waiting = new Map();
 
