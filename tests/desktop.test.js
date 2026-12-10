@@ -17,10 +17,11 @@ const qq = {
   title: '测试曲', artist: '甲', album: '专辑'
 };
 
-async function temporary(t) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'songbox-client-'));
-  t.after(() => rm(dir, {recursive: true, force: true}));
-  return dir;
+// Windows holds SQLite files open until each test's provider cleanup has run.
+const fixtureRoot = await mkdtemp(path.join(tmpdir(), 'songbox-client-'));
+test.after(() => rm(fixtureRoot, {recursive: true, force: true}));
+function temporary() {
+  return mkdtemp(path.join(fixtureRoot, 'case-'));
 }
 
 function providers(t, options = {}) {
@@ -30,7 +31,7 @@ function providers(t, options = {}) {
 }
 
 test('平台曲库独立，后台搜歌保存官方 ID，剥离分享参数，重启仍可搜到', async t => {
-  const dataDir = await temporary(t);
+  const dataDir = await temporary();
   const [netease, qmusic] = providers(t, {dataDir});
   const found = await netease.addTrack(wy);
   assert.equal(found.id, '1403356922');
@@ -52,7 +53,7 @@ test('平台曲库独立，后台搜歌保存官方 ID，剥离分享参数，�
 });
 
 test('打开详情与主播确认分开，陈旧尝试、错误曲目和未确认的切歌都被拒绝', async t => {
-  const dataDir = await temporary(t);
+  const dataDir = await temporary();
   const [, p] = providers(t, {dataDir});
   const track = await p.addTrack(qq);
   await p.play(track, {attemptId:'first'});
@@ -77,7 +78,7 @@ test('打开详情与主播确认分开，陈旧尝试、错误曲目和未确�
 });
 
 test('macOS 在队首向指定 bundle 发送网页同款网易云指令，重试和重启均不重复唤起', async t => {
-  const dataDir = await temporary(t);
+  const dataDir = await temporary();
   const commands = [];
   const options = {dataDir, platform:'darwin', env:{BILISONGBOX_NETEASE_HANDOFF:'1'},
     runFile: async (file, args) => { commands.push({file,args}); return {stdout:''}; }};
@@ -102,7 +103,7 @@ test('macOS 在队首向指定 bundle 发送网页同款网易云指令，重试
 });
 
 test('官方 CLI 只跑 search，使用公开 originalId，向下游保留不可播标记', async t => {
-  const dir = await temporary(t);
+  const dir = await temporary();
   await mkdir(path.join(dir,'dist'));
   await writeFile(path.join(dir,'package.json'), JSON.stringify({name:'@music163/ncm-cli', version:'0.1.7'}));
   const entry = path.join(dir,'dist','index.js');
@@ -309,7 +310,7 @@ test('开启 Windows 回读时，未被点歌机派发的客户端音频仍按�
 });
 
 test('两条连接争用同次派发时只打开一次', async t => {
-  const dataDir = await temporary(t);
+  const dataDir = await temporary();
   let sends=0;
   const opts = {dataDir,platform:'darwin',env:{BILISONGBOX_NETEASE_HANDOFF:'1'},runFile:async () => {sends++;return {stdout:''};}};
   const [one] = providers(t,opts);
@@ -322,7 +323,7 @@ test('两条连接争用同次派发时只打开一次', async t => {
 });
 
 test('已确认切歌的任务不会堵住重启后的队首', async t => {
-  const dataDir = await temporary(t);
+  const dataDir = await temporary();
   const opts = {dataDir};
   const [one] = providers(t,opts);
   const track = await one.addTrack(wy);
@@ -335,7 +336,7 @@ test('已确认切歌的任务不会堵住重启后的队首', async t => {
 });
 
 test('只清退没有派发记录的尝试，迟到命令和无关的活动声源均受保护', async t => {
-  const dataDir = await temporary(t);
+  const dataDir = await temporary();
   const [one] = providers(t,{dataDir});
   const track = await one.addTrack(wy);
   assert.equal(one.retireUnsent('crash-gap'),true);
@@ -356,7 +357,7 @@ test('只清退没有派发记录的尝试，迟到命令和无关的活动声�
 
 const powershell = process.env.BILISONGBOX_TEST_PWSH || (process.platform === 'win32' ? 'powershell.exe' : undefined);
 test('PowerShell 能识别已注册的网易云命令和 QQ 官方链接并拒绝无关处理程序', {skip:!powershell}, async t => {
-  const dir = await temporary(t);
+  const dir = await temporary();
   const helper = path.join(dir, 'test-native.ps1');
   const nativeScript = fileURLToPath(new URL('../src/music/native/windows-player.ps1', import.meta.url));
   await writeFile(helper, [
@@ -373,7 +374,7 @@ test('PowerShell 能识别已注册的网易云命令和 QQ 官方链接并拒�
 });
 
 test('Windows 探测把程序、可用的点播控件与媒体会话分别回报，关闭接管时不访问 QQ 界面', {skip:!powershell}, async t => {
-  const dir = await temporary(t);
+  const dir = await temporary();
   const helper = path.join(dir, 'probe.ps1');
   const script = fileURLToPath(new URL('../src/music/native/windows-player.ps1', import.meta.url));
   await writeFile(helper, [

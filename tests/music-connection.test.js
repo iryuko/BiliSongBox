@@ -16,6 +16,10 @@ const live = { songMid: '00123456789AbC', songName: '晴天 (Live)', singerName:
 const detail = 'https://i2.y.qq.com/a/song/' + first.songMid;
 const qqReply = (songs) => Response.json({ traceId: 'test', ts: 1, songs, hasMore: false });
 
+// Each test closes its providers before the suite removes their SQLite files.
+const fixtureRoot = await mkdtemp(path.join(tmpdir(), 'songbox-music-'));
+test.after(() => rm(fixtureRoot, {recursive: true, force: true}));
+
 function providers(t, options = {}) {
   const pair = createDesktopProviders({ platform: 'linux', env: {}, ...options });
   t.after(() => pair.forEach((p) => p.close()));
@@ -289,8 +293,7 @@ test('电脑只在回读到同一次派发、正确歌曲与推进的时间后�
 });
 
 test('网易云表单私钥只交给独立的官方工具配置；新目录验证前保留老授权和正在使用的配置', async (t) => {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'songbox-cli-credentials-'));
-  t.after(() => rm(dataDir, { recursive:true, force:true }));
+  const dataDir = await mkdtemp(path.join(fixtureRoot, 'credentials-'));
   const {privateKey} = generateKeyPairSync('rsa', {modulusLength:2048,
     privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
   const profiles = new Map(), authorized = new Set(), commands = [];
@@ -358,8 +361,7 @@ test('网易云表单私钥只交给独立的官方工具配置；新目录验�
 });
 
 test('随包的网易云 CLI 在真实私有目录写加密配置，使用模拟网关返回官方授权链接', async (t) => {
-  const dir = await realpath(await mkdtemp(path.join(tmpdir(), 'songbox-cli-bundled-')));
-  t.after(() => rm(dir, {recursive:true,force:true}));
+  const dir = await realpath(await mkdtemp(path.join(fixtureRoot, 'bundled-')));
   const fixture = path.join(dir,'offline.cjs');
   await writeFile(fixture, [
     "require('node:net').Socket.prototype.connect = function () { throw Error('network disabled'); };",
@@ -398,8 +400,7 @@ test('随包的网易云 CLI 在真实私有目录写加密配置，使用模拟
 });
 
 test('首次填写私有配置时，待授权的查询只访问该工作区，保存失败也不替换此前的一对凭据', async (t) => {
-  const dataDir = await mkdtemp(path.join(tmpdir(),'songbox-private-first-'));
-  t.after(() => rm(dataDir,{recursive:true,force:true}));
+  const dataDir = await mkdtemp(path.join(fixtureRoot, 'first-'));
   const env = {};
   let failSecondWrite = false;
   const profiles = [];
