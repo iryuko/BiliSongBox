@@ -1,0 +1,339 @@
+import { matchTracks, normalize } from '../core/commands.js';
+import { findNcmCli, ncmProcessEnv } from './native/netease-cli.js';
+import path from 'node:path';
+import QRCode from 'qrcode';
+
+export function musicError(code, message, status = 503) {
+  return Object.assign(new Error(message), { code, status });
+}
+
+function invalid(message) {
+  return musicError('INVALID_INPUT', message, 400);
+}
+
+function textField(value, max, name, required = false) {
+  if (value === undefined || value === null) value = '';
+  if (typeof value !== 'string' || /[\u0000-\u001f\u007f]/u.test(value)) throw invalid(name + '格式有误');
+  const s = value.trim();
+  if (s.length > max || (required && !s)) throw invalid('请填写有效的' + name);
+  return s;
+}
+
+function publicId(provider, id) {
+  if (provider === 'netease') {
+    return /^[1-9]\d{0,15}$/u.test(id) && Number.isSafeInteger(Number(id));
+  }
+  return /^[a-zA-Z0-9]{14}$/u.test(id);
+}
+
+export function songUrl(provider, id) {
+  if (!publicId(provider, id)) throw invalid('歌曲 ID 格式有误');
+  return provider === 'netease' ? 'https://music.163.com/song?id=' + id
+    : 'https://y.qq.com/n/ryqq_v2/songDetail/' + id;
+}
+
+function officialUrl(value) {
+  let u;
+  try { u = new URL(value); } catch { throw invalid('请粘贴官方歌曲详情页链接'); }
+  if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password || u.port || String(value).length > 2048) {
+    throw invalid('请粘贴官方歌曲详情页链接');
+  }
+  return u;
+}
+
+function idFromUrl(provider, value) {
+  let u = officialUrl(value);
+  let id;
+  if (provider === 'netease' && ['music.163.com','y.music.163.com','m.music.163.com'].includes(u.hostname)) {
+    if (u.pathname === '/' && u.hash.startsWith('#/song?')) u = new URL(u.hash.slice(1), u.origin);
+    const m = /^\/(?:m\/)?song(?:\/(\d+))?\/?$/u.exec(u.pathname);
+    if (m) id = m[1] || u.searchParams.get('id');
+  } else if (provider === 'qqmusic' && u.hostname === 'i2.y.qq.com') {
+    id = /^\/a\/song\/([a-zA-Z0-9]+)\/?$/u.exec(u.pathname)?.[1];
+  } else if (provider === 'qqmusic' && ['y.qq.com','i.y.qq.com'].includes(u.hostname)) {
+    const m = /^\/n\/(?:ryqq(?:_v2)?\/songDetail\/([a-zA-Z0-9]+)\/?|yqq\/song\/([a-zA-Z0-9]+)\.html)$/u.exec(u.pathname);
+    if (m) id = m[1] || m[2];
+    else if (['/v8/playsong.html','/n2/m/share/details/song.html'].includes(u.pathname)) id = u.searchParams.get('songmid');
+  }
+  if (!id || !publicId(provider, id)) throw invalid('请选择相应平台的单曲详情链接，短链接可先在浏览器展开');
+  return id;
+}
+
+export function trackFromInput(provider, source, { registered = false } = {}) {
+  if (!source || typeof source !== 'object') throw invalid('缺少曲目信息');
+  const id = registered || source.url ? idFromUrl(provider, source.url) : String(source.id ?? '');
+  if (source.id !== undefined && String(source.id) !== id) throw invalid('歌曲 ID 与详情链接不一致');
+  const url = songUrl(provider, id);
+  const track = {
+    id, provider, title: textField(source.title, 240, '歌名', true),
+    artist: textField(source.artist, 300, '歌手', true), url
+  };
+  for (const [key, label] of [['album','专辑'], ['version','版本']]) {
+    const value = textField(source[key], 240, label);
+    if (value) track[key] = value;
+  }
+  if (source.durationMs !== undefined && source.durationMs !== null && source.durationMs !== '') {
+    const n = Number(source.durationMs);
+    if (!Number.isSafeInteger(n) || n <= 0) throw invalid('时长须填写正整数毫秒数');
+    track.durationMs = n;
+  }
+  // Availability is a property of a particular CLI result, never an authorization supplied by a form.
+  if (!registered && source.playable === false) track.playable = false;
+  return track;
+}
+
+export function searchLink(provider, query) {
+  const q = encodeURIComponent(String(query ?? '').slice(0, 180));
+  return provider === 'netease' ? 'https://music.163.com/#/search/m/?s=' + q + '&type=1'
+    : 'https://y.qq.com/n/ryqq_v2/search?w=' + q;
+}
+
+export function localMatches(query, tracks) {
+  const words = normalize(query).split(' ').filter(w => w && w !== '-');
+  return tracks.filter(track => {
+    const full = normalize([track.title, track.artist, track.album, track.version].filter(Boolean).join(' '));
+    return words.length && words.every(word => full.includes(word));
+  });
+}
+
+function classifySearchError(code, message) {
+  if (Number(code) === 429 || /限流|频繁|请求总量超限|rate.?limit|too many requests/iu.test(message)) {
+    return musicError('RATE_LIMIT', '音乐检索服务正在限流，请稍后再试', 429);
+  }
+  if ([401,403].includes(Number(code)) || /未登录|先登录|未授权|鉴权失败|(?:登录|凭证)过期|签名(?:验证|校验)?(?:不匹配|失败|错误)|未设置|API\s*Key|unauthoriz|not logged|invalid signature/iu.test(message)) {
+    return musicError('LOGIN_REQUIRED', '请检查所配置检索服务的授权或登录状态', 503);
+  }
+  return musicError('PROVIDER_UNAVAILABLE', '音乐检索服务暂时不可用，请核对配置与网络');
+}
+
+function classifyNcmError(code, message) {
+  if (/非法\s*app\s*id|invalid\s+app\s*id|app\s*id(?:参数)?(?:无效|非法)/iu.test(message)) {
+    return musicError('LOGIN_REQUIRED', '网易云拒绝了当前 AppID。请从「云音乐CLI → 进入应用详情」复制 AppID 和同页的 PrivateKey，重新保存后再点目录授权。', 422);
+  }
+  if (/签名(?:验证|校验)?(?:不匹配|失败|错误)|invalid signature/iu.test(message)) {
+    return musicError('LOGIN_REQUIRED', '网易云签名验证失败。请从同一应用详情重新复制 AppID 和 PrivateKey，保存后重试。', 422);
+  }
+  return classifySearchError(code, message);
+}
+
+async function runNcm(options, args, signal) {
+  const entry = await findNcmCli(options.ncmProfileDir ? {...options.env,BILISONGBOX_NCM_CLI:'auto'} : options.env);
+  signal?.throwIfAborted();
+  if (!entry) throw musicError('PROVIDER_UNAVAILABLE', '未找到网易云官方工具。请安装 @music163/ncm-cli@0.1.7，再检测连接');
+  let stdout = '';
+  try {
+    ({stdout} = await options.runFile(process.execPath, [entry, ...args, '--output', 'json'],
+      {signal, windowsHide:true, timeout:12000, maxBuffer:2 * 1024 * 1024, shell:false,
+        cwd:path.dirname(entry), env:ncmProcessEnv(options.env, options.ncmProfileDir)}));
+    if (args[0] === 'config') {
+      if (!stdout.includes('已设置 ' + args[2])) throw new Error('Configuration was not confirmed');
+      return;
+    }
+    return JSON.parse(stdout.replace(/^\uFEFF/u,'').trim());
+  } catch (err) {
+    signal?.throwIfAborted();
+    const message = String(err.stdout || stdout) + ' ' + String(err.stderr || '');
+    if (/API\s*key\s*未设置/iu.test(message)) {
+      throw musicError('LOGIN_REQUIRED', '请先在连接设置保存网易云开放平台的 App ID 和 Private Key，再发起目录授权');
+    }
+    throw classifyNcmError(err.code, message);
+  }
+}
+
+export async function configureNcmApp(options, appId, keyFile, signal) {
+  await runNcm(options, ['config', 'set', 'appId', appId], signal);
+  await runNcm(options, ['config', 'set', 'privateKey', keyFile], signal);
+}
+
+function approvedNcmLoginUrl(candidate) {
+  if (typeof candidate !== 'string' || candidate.length > 2048) return null;
+  try {
+    const url = new URL(candidate);
+    const owned = target => target.protocol === 'https:' && !target.port && !target.username && !target.password &&
+      (target.hostname === 'music.163.com' || target.hostname.endsWith('.music.163.com'));
+    if (!owned(url) || url.href.length > 2048) return null;
+    for (const value of url.searchParams.values()) {
+      if (/^(?:[a-z][a-z\d+.\-]*:|\/\/)/iu.test(value) && !owned(new URL(value,url))) return null;
+    }
+    if (/access[_-]?token|refresh[_-]?token|private[_-]?key|client[_-]?secret|password|(?:[?&#]|%26)token=/iu.test(decodeURIComponent(url.href))) return null;
+    return url;
+  } catch { return null; }
+}
+
+async function ncmLoginTarget(candidate, fetchImpl, signal) {
+  // The released CLI also returns an opaque short link for the phone scanner.
+  if (typeof candidate !== 'string' || !/^https:\/\/163cn\.tv\/[a-z\d_-]{1,128}$/iu.test(candidate)) {
+    return approvedNcmLoginUrl(candidate);
+  }
+  let response;
+  try {
+    response = await fetchImpl(candidate,{method:'GET',redirect:'manual',credentials:'omit',signal});
+    await response.body?.cancel();
+  } catch {
+    signal?.throwIfAborted();
+    throw musicError('PROVIDER_UNAVAILABLE','暂时无法连接网易云扫码短链服务，请重新获取二维码');
+  }
+  if (![301,302,303,307,308].includes(response.status)) return null;
+  const target = approvedNcmLoginUrl(response.headers.get('location'));
+  return target?.origin === 'https://music.163.com' && target.pathname === '/st/platform/scanlogin' &&
+    !target.hash && target.searchParams.getAll('codekey').length === 1 && target.searchParams.get('codekey') ? target : null;
+}
+
+export async function startNcmLogin(options, signal) {
+  const state = await runNcm(options, ['login', '--check'], signal);
+  if (state?.success === true) return {status:'already_authorized', detail:'官方工具已登录。可以测试目录搜索'};
+  const issue = classifyNcmError(state?.code, String(state?.message ?? ''));
+  if (issue.code !== 'LOGIN_REQUIRED' || issue.status === 422) throw issue;
+  const challenge = await runNcm(options, ['login', '--background'], signal);
+  if (challenge?.success !== true) throw classifyNcmError(challenge?.code, String(challenge?.message ?? ''));
+  for (const candidate of new Set([challenge.qrCodeUrl,challenge.clickableUrl])) {
+    const target = await ncmLoginTarget(candidate,options.fetchImpl,signal);
+    if (!target) continue;
+    const qrDataUrl = await QRCode.toDataURL(candidate,{errorCorrectionLevel:'M',margin:4,scale:6});
+    return {status:'authorization_required',url:target.href,qrDataUrl,
+      detail:'用手机网易云音乐 App 扫码并确认，然后回到点歌台测试查歌。'};
+  }
+  throw musicError('PROVIDER_UNAVAILABLE','网易云返回的扫码地址暂时无法验证，请重新获取二维码');
+}
+
+async function officialSearch(options, query, signal) {
+  if (options.checkNcmLogin) {
+    const state = await runNcm(options, ['login', '--check'], signal);
+    if (state?.success !== true) throw classifyNcmError(state?.code, String(state?.message || '未登录'));
+  }
+  const output = await runNcm(options, ['search','song','--keyword='+query,'--userInput=搜索 '+query], signal);
+  if (Number(output?.code) !== 200 || !Array.isArray(output?.data?.records)) {
+    throw classifyNcmError(output?.code, String(output?.message ?? ''));
+  }
+  const tracks = [];
+  for (const r of output.data.records.slice(0, 20)) {
+    if (!r || !Array.isArray(r.artists)) continue;
+    try {
+      tracks.push(trackFromInput('netease', {id:r.originalId, title:r.name,
+        artist:r.artists.map(a => a?.name).filter(Boolean).join(' / '), album:r.album?.name,
+        durationMs:r.duration > 0 ? r.duration : undefined, playable:r.visible !== false}));
+    } catch (e) { if (e.code !== 'INVALID_INPUT') throw e; }
+  }
+  if (output.data.records.length && !tracks.length) throw musicError('PROVIDER_UNAVAILABLE','网易云返回的记录缺少可核对的单曲 ID、歌名或歌手');
+  return tracks;
+}
+
+async function qqSearch(key, query, fetchImpl, signal) {
+  let res, body;
+  try {
+    res = await fetchImpl('https://a.y.qq.com/discover/search', {
+      method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+key}, redirect:'error', signal,
+      body:JSON.stringify({params:{keyword:query,type:'0',page:0},comm:{skill_version:'0.0.3'}})
+    });
+    if (res.ok) body = await res.json();
+  } catch {
+    signal?.throwIfAborted();
+    throw musicError('PROVIDER_UNAVAILABLE','暂时无法读取 QQ 音乐官方检索服务');
+  }
+  if (!res.ok) throw classifySearchError(res.status, '');
+  const code = Number(body?.ret ?? 0) || Number(body?.sub_ret ?? 0);
+  if (code || !Array.isArray(body?.songs)) throw classifySearchError(code, String(body?.msg ?? ''));
+  const tracks = [];
+  for (const song of body.songs.slice(0, 25)) {
+    if (!song || typeof song !== 'object') continue;
+    try {
+      // The published search contract supplies MID, title, singer and an optional H5 link.
+      tracks.push(trackFromInput('qqmusic',{id:song.songMid,title:song.songName,artist:song.singerName,
+        url:song.songH5Url || undefined}));
+    } catch (err) { if (err.code !== 'INVALID_INPUT') throw err; }
+  }
+  if (body.songs.length && !tracks.length) throw musicError('PROVIDER_UNAVAILABLE','QQ 音乐返回的记录缺少可核对的单曲 MID、歌名或歌手');
+  return tracks;
+}
+
+function trackFromIndex(provider, item) {
+  if (typeof item?.title !== 'string') return;
+  let id;
+  try { id = idFromUrl(provider, item.url); } catch { return; }
+  // Only index titles that name both the track and the artist in the site's own title format.
+  const m = provider === 'qqmusic' ? /^(.+?)\s+-\s+(.+?)\s+-\s*QQ\s*音乐(?:$|[\s\-－–—])/u.exec(item.title)
+    : /^(.+?)\s+-\s+(.+?)\s+-\s*单曲\s*-\s*网易云音乐/u.exec(item.title);
+  if (!m || m[1].includes(' - ') || m[2].includes(' - ')) return;
+  try { return trackFromInput(provider, {id, title:m[1], artist:m[2]}); } catch { return; }
+}
+
+async function indexSearch(provider, key, query, fetchImpl, signal) {
+  const url = new URL('https://api.search.brave.com/res/v1/web/search');
+  const host = provider === 'netease' ? 'music.163.com' : 'y.qq.com';
+  url.search = new URLSearchParams({q:query + ' site:' + host, count:'15', text_decorations:'false', search_lang:'zh-hans'});
+  let res, body;
+  try {
+    res = await fetchImpl(url, {headers:{Accept:'application/json','X-Subscription-Token':key},
+      redirect:'error', signal});
+    if (res.ok) body = await res.json();
+  } catch {
+    signal?.throwIfAborted();
+    throw musicError('PROVIDER_UNAVAILABLE', '暂时无法读取公开歌曲索引，请检查网络');
+  }
+  if (!res.ok) throw classifySearchError(res.status, '');
+  const results = body?.web?.results ?? (body?.type === 'search' && !body.web ? [] : null);
+  if (!Array.isArray(results)) throw musicError('PROVIDER_UNAVAILABLE', '公开歌曲索引未返回有效的搜索结果');
+  return results.map(item => trackFromIndex(provider, item)).filter(Boolean);
+}
+
+export function catalogSource(provider, env) {
+  if (provider === 'netease' && env.BILISONGBOX_NCM_CLI) return 'netease-cli';
+  if (provider === 'qqmusic' && env.BILISONGBOX_QQ_API_KEY) return 'qq-api';
+  return env.BILISONGBOX_BRAVE_SEARCH_KEY ? 'web-index' : 'local';
+}
+
+function remoteSearch(source, provider, keyword, options, signal) {
+  const {env, fetchImpl} = options;
+  if (source === 'netease-cli') return officialSearch(options, keyword, signal);
+  if (source === 'qq-api') return qqSearch(env.BILISONGBOX_QQ_API_KEY, keyword, fetchImpl, signal);
+  if (source === 'web-index') return indexSearch(provider, env.BILISONGBOX_BRAVE_SEARCH_KEY, keyword, fetchImpl, signal);
+  return [];
+}
+
+export async function checkCatalog(provider, query, local, options, signal) {
+  signal?.throwIfAborted();
+  const keyword = textField(query, 180, '歌曲关键词', true).replace(/\s+-\s+/gu, ' ');
+  const source = catalogSource(provider, options.env);
+  const localCount = localMatches(keyword, local).length;
+  const result = {source, count:0, matched:0, localCount, authorized:null, searchVerified:false};
+  if (source === 'local') {
+    return {...result, status:localCount ? 'local_only' : 'not_configured',
+      detail:localCount ? '本机登记的曲目有匹配。连接在线目录后可自动搜索其他歌曲' : '尚未连接在线目录。完成一次平台授权后即可按歌名搜索'};
+  }
+  try {
+    const remote = await remoteSearch(source, provider, keyword, options, signal);
+    const count = new Set(remote.map(track => track.id)).size;
+    const matched = matchTracks(query, remote).length;
+    return {...result, status:count ? 'ready' : 'no_results', count, matched,
+      authorized:source === 'web-index' ? null : true, searchVerified:true,
+      detail:count ? '在线检索返回 ' + count + ' 首，符合点歌歌名和歌手的有 ' + matched + ' 首'
+        : '在线检索已接通。这次查询没有返回可识别的单曲，可以换一个歌名'};
+  } catch (err) {
+    signal?.throwIfAborted();
+    const status = {LOGIN_REQUIRED:'login_required', RATE_LIMIT:'rate_limited'}[err.code] || 'unavailable';
+    return {...result, status, authorized:status === 'login_required' && source !== 'web-index' ? false : null,
+      detail:err.status ? err.message : '暂时无法读取音乐检索服务'};
+  }
+}
+
+export async function searchCatalog(provider, query, local, options, signal) {
+  signal?.throwIfAborted();
+  const keyword = textField(query, 180, '歌曲关键词', true);
+  const known = localMatches(keyword, local);
+  const source = catalogSource(provider, options.env);
+  let remote = [];
+  try {
+    remote = await remoteSearch(source, provider, keyword, options, signal);
+  } catch (err) {
+    signal?.throwIfAborted();
+    if (!known.length) throw err;
+  }
+  const tracks = new Map(known.map(t => [t.id, t]));
+  for (const t of remote) {
+    // Keep curated version/album metadata while honoring an explicit platform restriction.
+    tracks.set(t.id, {...t, ...tracks.get(t.id), ...(t.playable === false ? {playable:false} : {})});
+  }
+  if (tracks.size || source !== 'local') return [...tracks.values()];
+  throw Object.assign(musicError('CATALOG_MISS', '尚未连接在线目录。可连接后重新检索，或登记这首歌的官方链接', 409),
+    {searchUrl:searchLink(provider, keyword)});
+}

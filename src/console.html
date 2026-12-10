@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>点歌台 · BiliSongBox</title>
+  <link rel="icon" href="/assets/icon.png" type="image/png">
+  <link rel="stylesheet" href="/assets/console.css">
+  <script type="module" src="/assets/console.js"></script>
+</head>
+<body>
+  <aside class="sidebar" aria-label="点歌台导航">
+    <div class="sidebar-head">
+      <button id="menu-toggle" type="button" aria-controls="side-nav" aria-expanded="false" aria-label="展开导航菜单"><span></span></button>
+      <a class="brand" href="#console" aria-label="BiliSongBox 点歌台"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>BiliSongBox</a>
+    </div>
+    <nav id="side-nav" aria-label="主导航">
+      <a class="nav-row" id="nav-console" href="#console" aria-current="page"><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#mixer"></use></svg>点歌台</a>
+      <details id="connection-menu" open>
+        <summary class="nav-row" id="nav-settings"><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#settings"></use></svg>连接设置<span class="chevron" aria-hidden="true"></span></summary>
+        <div class="subnav">
+          <a id="tab-bilibili" href="#bilibili" aria-label="连接 B 站直播间" aria-describedby="live-summary"><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#live"></use></svg><strong>B 站直播间</strong><small id="live-summary">查看弹幕接收状态</small></a>
+          <a id="tab-music" href="#music" aria-label="连接音乐平台" aria-describedby="music-summary"><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#music"></use></svg><strong>音乐平台</strong><small id="music-summary">网易云音乐 · QQ 音乐</small></a>
+        </div>
+      </details>
+      <a class="nav-row overlay-link" href="/overlay" target="_blank" rel="noopener"><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#screen"></use></svg>直播展示页 <span aria-hidden="true">↗</span></a>
+    </nav>
+    <span id="service-status" class="service-status"><i></i><span>连接本机服务…</span></span>
+  </aside>
+
+  <main class="shell">
+    <noscript><p class="notice">请启用 JavaScript，以连接本机点歌服务。</p></noscript>
+    <p id="network-warning" class="notice warning" role="status" hidden></p>
+    <section id="console-page" aria-labelledby="console-heading">
+      <div class="page-head">
+        <h1 id="console-heading">点歌台</h1>
+      </div>
+      <section class="playback" aria-labelledby="playing-title">
+        <div class="player-copy">
+          <div class="playback-label"><span class="meter" aria-hidden="true"><i></i><i></i><i></i></span><span id="playing-label">当前播放</span></div>
+          <h2 id="playing-title">等待播放</h2>
+          <p id="playing-artist">正在读取播放状态…</p>
+          <div class="playback-controls">
+            <button class="button outline" id="enable-audio" type="button" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#speaker"></use></svg><span id="audio-caption">启用本机播放</span></button>
+            <button class="button outline" id="dispatch-toggle" type="button" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#pause"></use></svg><span id="dispatch-caption">暂停派歌</span></button>
+            <button class="button outline" id="skip" type="button" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#skip"></use></svg>切歌</button>
+          </div>
+          <p id="audio-note" class="playback-note">本地曲目从启用播放的标签页输出。</p>
+          <div id="progress" class="progress" hidden><progress id="song-progress" value="0" max="1" aria-label="本机播放进度"></progress><span id="progress-time"></span></div>
+        </div>
+        <div class="turntable" aria-hidden="true"><i class="record"></i><i class="arm"></i><i class="dial"></i></div>
+      </section>
+      <div class="workbench">
+        <div class="primary-column">
+          <p id="pause-reason" class="notice warning" hidden></p>
+          <section id="desktop-target" class="panel manual-target" aria-labelledby="desktop-target-heading" hidden>
+            <div class="panel-head"><h2 id="desktop-target-heading">客户端播放确认</h2><span class="tag caution">人工确认</span></div>
+            <strong id="desktop-title"></strong>
+            <p class="muted" id="desktop-detail"></p>
+            <div class="button-row wrap">
+              <a class="button outline" id="desktop-open" target="_blank" rel="noopener noreferrer">打开官方歌曲 <span aria-hidden="true">↗</span></a>
+              <button class="button primary" data-desktop-state="playing" type="button">已开始</button>
+              <button class="button outline" data-desktop-state="paused" type="button">已在客户端暂停</button>
+              <button class="button outline" data-desktop-state="ended" type="button">已播完</button>
+              <button class="button outline" data-desktop-state="unplayable" type="button">已停声，无法完整播放</button>
+            </div>
+          </section>
+          <section class="panel queue-panel" aria-labelledby="queue-heading">
+            <div class="panel-head"><h2 id="queue-heading"><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#queue"></use></svg>点歌队列</h2><span id="dispatch-status" class="tag">正在读取</span></div>
+            <div class="switcher" aria-label="队列视图">
+              <button type="button" id="tab-queue" aria-pressed="true">待播队列 <span id="queue-count">0</span></button>
+              <button type="button" id="tab-recent" aria-pressed="false">最近记录 <span id="recent-count">0</span></button>
+            </div>
+            <div id="queue-content" class="queue-content"><p class="muted">正在读取队列…</p></div>
+          </section>
+        </div>
+
+        <aside class="side-column" aria-label="点歌与来源">
+          <section class="panel request-panel" aria-labelledby="request-heading">
+            <div class="panel-head"><h2 id="request-heading"><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#mic"></use></svg>主播加歌</h2></div>
+            <form id="request-form" class="form-stack">
+              <label for="query">歌名</label>
+              <input id="query" name="query" type="text" placeholder="歌名，或歌名 + 歌手" required maxlength="180" autocomplete="off">
+              <button class="button primary" id="add-song" type="submit" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#plus"></use></svg>加入队列</button>
+            </form>
+          </section>
+          <details class="panel library-panel">
+            <summary><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#library"></use></svg><strong id="library-heading">曲库</strong><span id="library-count" class="small-meta"></span><span class="chevron" aria-hidden="true"></span></summary>
+            <p id="library-note" class="muted"></p>
+            <div id="catalog-tracks" class="track-list"></div>
+            <div id="desktop-library" hidden>
+              <div class="button-row wrap library-tools">
+                <label for="catalog-provider">官网与链接登记</label><select id="catalog-provider"></select>
+                <a id="official-search" class="button small outline" target="_blank" rel="noopener noreferrer" aria-disabled="true">在官网搜索 <span aria-hidden="true">↗</span></a>
+                <button id="toggle-register" class="button small outline" type="button" aria-expanded="false" aria-controls="catalog-form">登记歌曲链接</button>
+              </div>
+              <form id="catalog-form" class="form-stack catalog-form" hidden>
+                <label for="catalog-url">官方歌曲链接</label><input id="catalog-url" type="url" placeholder="https://…" required>
+                <label for="catalog-title">歌名</label><input id="catalog-title" required maxlength="240">
+                <label for="catalog-artist">歌手</label><input id="catalog-artist" required maxlength="300">
+                <label for="catalog-version">版本 <span class="optional">选填</span></label><input id="catalog-version" placeholder="如现场版、录音室版" maxlength="240">
+                <label for="catalog-album">专辑 <span class="optional">选填</span></label><input id="catalog-album" placeholder="填写官方页面显示的专辑名" maxlength="240">
+                <label for="catalog-duration">时长（秒） <span class="optional">选填</span></label><input id="catalog-duration" type="number" min="0.001" step="0.001" placeholder="例如 213.5">
+                <p class="field-note">专辑和时长可用于核对客户端播放的版本。</p>
+                <button class="button primary" type="submit">保存到曲库</button>
+              </form>
+            </div>
+          </details>
+        </aside>
+      </div>
+    </section>
+
+    <section id="settings-page" aria-labelledby="settings-heading" hidden>
+      <div class="page-head"><h1 id="settings-heading">连接设置</h1></div>
+      <div id="bilibili-pane" class="settings-grid">
+        <div class="settings-right">
+          <section class="panel"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#live"></use></svg>我的直播间</h2></div>
+            <form class="form-stack" id="room-form">
+              <label for="room-id">直播间网址或房间号</label>
+              <div class="field-row"><input id="room-id" name="roomId" placeholder="粘贴 live.bilibili.com 的房间网址" maxlength="250" autocomplete="off"><button class="button outline" type="submit" id="save-room">保存房间</button></div>
+            </form>
+          </section>
+          <section class="panel"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#message"></use></svg>从直播间网页接收</h2><span class="tag" id="browser-status"></span></div>
+            <p class="muted">适合在 Mac 上试用。让 Chrome 或 Edge 保持直播间标签页打开，观众发来的「点歌 歌名 歌手」会自动进入队列。歌手可省略。</p>
+            <details id="extension-install" class="instructions"><summary>首次使用，安装浏览器扩展</summary>
+              <ol><li>在 Chrome 打开 <code>chrome://extensions</code>，或在 Edge 打开 <code>edge://extensions</code>。</li>
+              <li>启用「开发者模式」，点「加载已解压的扩展程序」，选择本项目的 <code>browser-extension</code> 文件夹。<button type="button" class="plain-button" id="copy-extension-path">复制文件夹路径</button></li>
+              <li>刷新本页和已打开的直播间标签页，再点击「配对当前浏览器」。</li></ol><code id="folder-path" hidden></code>
+            </details>
+            <div class="button-row wrap"><button id="pair-browser" type="button" class="button primary">配对当前浏览器</button><a id="open-room" class="button outline" target="_blank" rel="noopener noreferrer" aria-disabled="true">打开直播间 ↗</a><button type="button" class="plain-button" id="unpair-browser" hidden>解除配对</button></div>
+            <p class="field-note connection-result" id="browser-detail" aria-live="polite"></p>
+          </section>
+          <details class="panel connection-details" id="log-details"><summary><strong>从弹幕日志接收</strong><span id="log-status" class="tag"></span></summary>
+            <form id="log-form" class="form-stack"><label for="log-path">弹幕日志文件</label>
+              <div class="field-row"><input id="log-path" name="logPath" placeholder="选择文件或粘贴完整路径" maxlength="4096" autocomplete="off"><button type="button" id="pick-log" class="button outline">选择文件</button></div>
+              <p class="field-note">保存后从文件末尾监听，识别到当前房间的新点歌就入队。清空路径并保存可停止监听该文件。</p>
+              <button type="submit" id="save-settings" class="button primary">保存日志设置</button>
+            </form>
+            <div id="log-diagnostics" class="source-diagnostics"></div>
+          </details>
+          <details class="panel connection-details" id="official-details"><summary><strong>B 站开放平台直连</strong><span id="official-status" class="tag"></span></summary>
+            <p class="muted">直连可以在关闭直播间网页后继续接收。开发者需有已开通普通弹幕的项目，主播在互动玩法中心取得自己的身份码。官方直连按长房号核对身份，使用短号时，连接提示里会给出平台返回的长房号，核对后在上方保存。</p>
+            <form id="official-form" class="form-stack">
+              <label for="identity-code">主播身份码</label><input type="password" id="identity-code" autocomplete="off" placeholder="来自 B 站互动玩法中心">
+              <label for="app-id">项目 ID</label><input id="app-id" inputmode="numeric" autocomplete="off">
+              <label for="access-id">开发者 Access Key ID</label><input type="password" id="access-id" autocomplete="off">
+              <label for="access-secret">开发者 Access Key Secret</label><input type="password" id="access-secret" autocomplete="off">
+              <div class="button-row wrap"><button type="submit" id="save-official" class="button primary">保存并连接官方弹幕</button><a class="text-link" href="https://play-live.bilibili.com/" target="_blank" rel="noopener noreferrer">领取身份码 ↗</a><a class="text-link" href="https://open-live.bilibili.com/open-manage" target="_blank" rel="noopener noreferrer">项目凭据 ↗</a></div>
+            </form><div id="official-diagnostics" class="source-diagnostics"></div>
+          </details>
+        </div>
+        <section class="panel"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#signal"></use></svg>弹幕接收状态</h2></div><div id="source-brief"></div>
+          <p class="field-note">已配置的来源会同时监听。可以随时在点歌台用「主播加歌」排进同一条队列。</p>
+        </section>
+      </div>
+      <div id="music-pane" class="settings-grid" hidden>
+        <div class="settings-right">
+          <section class="panel music-card" data-music="netease"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#music"></use></svg>网易云音乐</h2><span class="tag" id="netease-badge"></span></div>
+            <p class="muted">在网易云客户端登录自己的账号。首次连接时，在下方配置网易云开放平台凭据、完成目录授权，然后测试一首歌。</p>
+            <details class="instructions" id="netease-key-details"><summary>配置网易云开放平台凭据</summary>
+              <p>在「应用管理 → 云音乐CLI」右侧点「进入应用详情」，将 AppID 和 PrivateKey 分别复制到下方。首次使用时先点「初始化应用」。<a href="https://developer.music.163.com/st/developer/controlCenter/appManage" class="text-link" target="_blank" rel="noopener noreferrer">打开应用管理 ↗</a> · <a href="https://developer.music.163.com/st/developer/apply/account?type=INDIVIDUAL" class="text-link" target="_blank" rel="noopener noreferrer">首次入驻 ↗</a></p>
+              <p id="netease-login-error" class="notice warning" role="status" hidden></p>
+              <form id="netease-key-form" class="form-stack">
+                <label for="netease-app-id">网易云 App ID</label><input id="netease-app-id" maxlength="128" autocomplete="off" required>
+                <label for="netease-private-key">网易云 Private Key</label><textarea id="netease-private-key" rows="2" maxlength="16000" autocomplete="off" spellcheck="false" placeholder="粘贴与此 App ID 配套的私钥" required></textarea>
+                <button class="button outline" type="submit">保存网易云凭据</button>
+              </form><p class="connection-result" id="netease-key-state" aria-live="polite"></p>
+            </details>
+            <form id="netease-form" class="form-stack">
+              <label class="check-field"><input id="netease-catalog" type="checkbox">使用网易云官方目录查歌</label>
+              <div class="button-row wrap"><button class="button outline small" id="netease-login" type="button">网易云目录授权</button><a class="text-link" id="netease-authorize-link" hidden target="_blank" rel="noopener noreferrer">打开网易云授权页 ↗</a></div>
+              <div id="netease-qr" hidden>
+                <img id="netease-qr-image" width="216" height="216" alt="网易云音乐登录授权二维码">
+                <p class="field-note">用手机网易云音乐 App 的「扫一扫」扫描并确认，再点下方「测试查歌与客户端」。二维码过期时，重新点「网易云目录授权」。</p>
+              </div>
+              <label class="check-field"><input id="netease-dispatch" type="checkbox">轮到队首时调用网易云客户端播放</label>
+              <button type="submit" id="save-netease" class="button primary">保存并使用网易云点歌</button>
+            </form><div id="netease-connection" class="connection-result" aria-live="polite"></div>
+          </section>
+          <section class="panel music-card" data-music="qqmusic"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#music"></use></svg>QQ 音乐</h2><span class="tag" id="qqmusic-badge"></span></div>
+            <p class="muted">在 QQ 音乐客户端登录。将腾讯为本人签发的查询 Key 填入下方，即可按弹幕中的歌名查找曲目。<a href="https://y.qq.com/n/ryqq_v2/qqmusic_skills" class="text-link" target="_blank" rel="noopener noreferrer">获取腾讯音乐查询 Key ↗</a></p>
+            <form id="qqmusic-form" class="form-stack"><label for="qq-key">QQ 音乐查询 Key</label><input id="qq-key" type="password" placeholder="填入本人申请的 Key" autocomplete="off">
+              <label class="check-field"><input id="qqmusic-dispatch" type="checkbox">轮到队首时调用 Windows 的 QQ 音乐客户端</label>
+              <button type="submit" id="save-qqmusic" class="button primary">保存并使用 QQ 音乐点歌</button>
+            </form><div id="qqmusic-connection" class="connection-result" aria-live="polite"></div>
+          </section>
+        </div>
+        <div class="settings-right"><section class="panel"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#search"></use></svg>测试在线查歌</h2></div>
+          <form id="test-music-form" class="form-stack">
+            <label for="test-provider">音乐平台</label><select id="test-provider"><option value="netease">网易云音乐</option><option value="qqmusic">QQ 音乐</option></select>
+            <label for="test-query">歌名，可加歌手</label><input id="test-query" value="晴天 周杰伦" maxlength="180" required>
+            <button type="submit" class="button outline">测试查歌与客户端</button>
+          </form><p class="field-note connection-result" id="music-test-result" aria-live="polite">检测使用已保存的连接，不会播放歌曲。</p>
+        </section>
+        <section class="panel"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#order"></use></svg>查歌顺序</h2></div><form id="default-form" class="form-stack">
+          <label for="default-provider">优先检索的音乐平台</label><select id="default-provider"></select><button type="submit" class="button outline">保存查歌顺序</button>
+        </form><p class="field-note connection-result">观众发「点歌 歌名」即可，可加歌手。音乐平台没有匹配版本时，自动查找本机歌曲。</p></section></div>
+      </div>
+    </section>
+  </main>
+  <div id="feedback" class="feedback" role="status" hidden></div>
+  <audio id="local-audio" preload="none"></audio>
+</body>
+</html>

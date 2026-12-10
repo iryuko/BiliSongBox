@@ -1,0 +1,342 @@
+import { createApi, idempotentPost } from './api.js';
+import { LocalOutput } from './player.js';
+import { Catalog } from './catalog.js';
+import { ConnectionPanel } from './connections.js';
+import { allowedDesktopReports, byline, element, officialHref, playbackLabel, providerLabel, statusLabel, waitingRows } from './view.js';
+
+const id = (name) => document.getElementById(name);
+const all = (selector) => [...document.querySelectorAll(selector)];
+const api = createApi();
+const submit = idempotentPost(api);
+const audio = id('local-audio');
+const signatures = new Map();
+let state = null;
+let online = false;
+let queueView = 'queue';
+let feedbackTimer;
+let refreshing;
+let refreshAgain = false;
+const output = new LocalOutput(audio, api, { onChange: renderAudio });
+const catalog = new Catalog(api, { fillQuery, run: action });
+const connections = new ConnectionPanel(api, action, () => state);
+
+function changed(key, value) {
+  const next = JSON.stringify(value);
+  if (signatures.get(key) === next) return false;
+  signatures.set(key, next);
+  return true;
+}
+
+function notify(message, error = false) {
+  if (!message) return;
+  const box = id('feedback');
+  clearTimeout(feedbackTimer);
+  box.textContent = message;
+  box.classList.toggle('error', error);
+  box.hidden = false;
+  feedbackTimer = setTimeout(() => { box.hidden = true; }, error ? 7500 : 3600);
+}
+
+async function action(button, task, success) {
+  if (button?.dataset.busy) return;
+  if (!online) { notify('本机服务已断开，请等待重新连接。', true); return; }
+  if (button) { button.dataset.busy = 'yes'; button.disabled = true; }
+  try {
+    const result = await task();
+    notify(typeof success === 'function' ? success(result) : success);
+  } catch (error) {
+    notify(error.name === 'TimeoutError' ? '本机服务回执超时，请核对队列后重试。' : error.message || '本机服务不可达，请重试。', true);
+  } finally {
+    if (button) { delete button.dataset.busy; button.disabled = false; }
+    await refresh();
+  }
+}
+
+function disable(button, condition) { button.disabled = condition || Boolean(button.dataset.busy); }
+function providers() { return state?.music?.providers || []; }
+function platform(key) { return providers().find((item) => item.id === key)?.label || providerLabel[key] || key || ''; }
+
+const menuToggle = id('menu-toggle');
+function toggleMenu(open) {
+  menuToggle.setAttribute('aria-expanded', String(open));
+  menuToggle.setAttribute('aria-label', open ? '收起导航菜单' : '展开导航菜单');
+}
+menuToggle.addEventListener('click', () => toggleMenu(menuToggle.getAttribute('aria-expanded') !== 'true'));
+function dismissMenu(restoreFocus = false) {
+  if (menuToggle.getAttribute('aria-expanded') !== 'true') return;
+  toggleMenu(false);
+  if (restoreFocus) menuToggle.focus();
+}
+id('side-nav').addEventListener('click', event => {
+  if (event.target.closest('a')) dismissMenu(true);
+});
+document.querySelector('.brand').addEventListener('click', () => dismissMenu());
+document.addEventListener('click', event => {
+  if (!event.target.closest('.sidebar')) dismissMenu();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') dismissMenu(true);
+});
+window.matchMedia('(max-width: 760px)').addEventListener('change', () => dismissMenu());
+
+function renderRoute() {
+  const settings = ['#settings','#bilibili','#music'].includes(location.hash);
+  const music = location.hash === '#music';
+  id('bilibili-pane').hidden = music;
+  id('music-pane').hidden = !music;
+  for (const [key,selected] of [['bilibili',settings && !music],['music',music]]) {
+    if(selected) id('tab-'+key).setAttribute('aria-current','page');
+    else id('tab-'+key).removeAttribute('aria-current');
+  }
+  id('settings-page').hidden = !settings;
+  id('console-page').hidden = settings;
+  const title = music ? '音乐平台' : 'B 站直播间';
+  id('settings-heading').textContent = title;
+  if (settings) {
+    id('nav-console').removeAttribute('aria-current');
+    id('connection-menu').open = true;
+  } else id('nav-console').setAttribute('aria-current','page');
+  dismissMenu();
+  document.title = (settings ? title : '点歌台') + ' · BiliSongBox';
+  window.scrollTo(0,0);
+}
+window.addEventListener('hashchange', renderRoute);
+renderRoute();
+
+function renderService(error) {
+  online = !error;
+  const badge = id('service-status');
+  badge.classList.toggle('online', online);
+  badge.classList.toggle('offline', !online);
+  badge.lastElementChild.textContent = online ? '本机在线' : '服务断开';
+  const warning = id('network-warning');
+  warning.hidden = online;
+  if (!online) {
+    const reason = error.status === 403 ? '本机会话已更新。' : '暂时无法连接本机点歌服务。';
+    warning.replaceChildren(reason + (state ? '当前显示上次读到的状态。' : '正在重试。') + ' ');
+    const link = element('a', 'text-link', '重新打开控制台');
+    link.href = '/console';
+    warning.append(link);
+  }
+}
+
+async function refresh() {
+  if (refreshing) { refreshAgain = true; return refreshing; }
+  refreshing = (async () => {
+    do {
+      refreshAgain = false;
+      try {
+        const data = await api('/state');
+        state = data;
+        renderService(null);
+        renderState();
+      } catch (error) {
+        renderService(error);
+        renderAudio();
+        renderButtons();
+      }
+    } while (refreshAgain);
+  })();
+  try { await refreshing; } finally { refreshing = null; }
+}
+
+function renderState() {
+  const now = state.playing;
+  id('playing-label').textContent = playbackLabel(now, state.desktopTarget);
+  id('playing-title').textContent = now?.title || now?.query || '等待播放';
+  id('playing-artist').textContent = now ? byline(now.artist, platform(now.provider), now.requestedBy && now.requestedBy + ' 点歌', '#' + now.seq)
+    : waitingRows(state).length ? '队首准备就绪后开始派歌。' : '点一首歌，或等待观众发来点歌弹幕。';
+  id('pause-reason').hidden = !state.paused;
+  id('pause-reason').textContent = state.paused ? state.pauseReason || '派歌已暂停。' : '';
+  id('dispatch-toggle').querySelector('use').setAttribute('href', state.paused ? '/assets/icons.svg#play' : '/assets/icons.svg#pause');
+  id('dispatch-caption').textContent = state.paused ? '继续派歌' : '暂停派歌';
+  id('dispatch-toggle').title = state.paused ? '允许服务继续派发队首歌曲' : '暂停派发后续歌曲，当前歌曲可继续播放';
+  id('dispatch-status').textContent = state.paused ? '派歌已暂停' : '按序派歌';
+  id('dispatch-status').className = 'tag dot ' + (state.paused ? 'caution' : 'good');
+  renderProviders();
+  connections.render(state);
+  renderQueue();
+  renderDesktop();
+  renderAudio();
+  renderButtons();
+  catalog.show(providers(), state.settings.defaultProvider, state.music.localTracks);
+}
+
+function renderButtons() {
+  disable(id('dispatch-toggle'), !online || !state);
+  const target = state?.desktopTarget;
+  const waitForSilence = target?.orphan || (target?.manual && !['paused','idle','error','ended'].includes(target.state));
+  disable(id('skip'), !online || !state?.playing?.attemptId || Boolean(waitForSilence));
+  id('skip').title = waitForSilence ? '请先在原客户端暂停，并在下方确认停声' : '跳过当前曲目';
+  disable(id('add-song'), !online || !providers().length);
+}
+
+function clockTime(seconds) {
+  const n = Number.isFinite(seconds) && seconds >= 0 ? Math.floor(seconds) : 0;
+  return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
+}
+
+function renderAudio() {
+  const button = id('enable-audio');
+  const showLocal = !state || output.enabled || state.music.localTracks.length > 0 || state.queue.some(row=>row.provider==='local');
+  button.hidden = !showLocal;
+  id('audio-note').hidden = !showLocal;
+  disable(button, !online || output.enabled || output.activating);
+  id('audio-caption').textContent = output.enabled ? '本机播放已启用' : output.activating ? '正在启用…' : '启用本机播放';
+  id('audio-note').textContent = output.status || '本地曲目从启用播放的标签页输出。';
+  const current = output.active;
+  const showTime = output.enabled && current && !current.done && state?.playing?.attemptId === current.attemptId && Number.isFinite(audio.duration) && audio.duration > 0;
+  id('progress').hidden = !showTime;
+  if (showTime) {
+    id('song-progress').max = audio.duration;
+    id('song-progress').value = Math.min(audio.duration, Math.max(0, audio.currentTime));
+    id('progress-time').textContent = clockTime(audio.currentTime) + ' / ' + clockTime(audio.duration);
+  }
+}
+
+function renderProviders() {
+  const list = providers();
+  if (changed('provider-options',list.map(({id,label})=>[id,label]).concat(state.settings.defaultProvider))) {
+    const defaults=id('default-provider'), previousDefault=defaults.value;
+    defaults.replaceChildren(...list.map(p=>new Option(p.id === 'local' ? '自动选择' : p.label,p.id)));
+    defaults.value=defaults.dataset.edited && list.some(p=>p.id===previousDefault) ? previousDefault : state.settings.defaultProvider;
+  }
+}
+
+function renderDesktop() {
+  const target = state.desktopTarget;
+  const allowed = allowedDesktopReports(target);
+  id('desktop-target').hidden = !allowed.length;
+  if (!allowed.length) return;
+  id('desktop-target-heading').textContent = target.orphan ? '核对上次播放' : '客户端播放确认';
+  id('desktop-title').textContent = byline(target.title, target.artist);
+  const detail = target.orphan ? '请核对上次派发的曲目，并确认客户端已暂停或播完。'
+    : target.state === 'paused' ? '已确认客户端停声，可以切歌。'
+    : target.state === 'playing' ? '已记录人工开播确认。自然结束后请确认播完，切歌前先在客户端暂停。'
+    : '核对客户端正在播放的曲目，再确认实际状态。';
+  id('desktop-detail').textContent = byline(platform(target.provider), target.detail, detail);
+  const link = id('desktop-open');
+  link.hidden = Boolean(target.orphan);
+  const url = officialHref(target.provider, target.url);
+  if (url) { link.href = url; link.removeAttribute('aria-disabled'); }
+  else { link.removeAttribute('href'); link.setAttribute('aria-disabled', 'true'); }
+  for (const button of all('[data-desktop-state]')) disable(button, !online || !allowed.includes(button.dataset.desktopState));
+}
+
+function fillQuery(query) {
+  id('query').value = query;
+  catalog.updateSearch();
+  id('query').focus();
+}
+
+function queueButton(label, handler, className = 'plain-button') {
+  const button = element('button', className, label);
+  button.type = 'button';
+  button.addEventListener('click', () => handler(button));
+  return button;
+}
+
+function queueItem(row,index,rows) {
+  const item = element('article','queue-item');
+  item.setAttribute('aria-label', '排号 ' + row.seq);
+  const info = element('div');
+  info.append(element('strong','row-title',row.title || row.query || '曲名待查'));
+  info.append(element('p','row-meta',byline(row.artist, row.track?.version, platform(row.provider), row.requestedBy && row.requestedBy + ' 点歌', '单号 #'+row.seq)));
+  if (row.reason) info.append(element('p','row-reason',row.reason));
+  const actions = element('div','row-actions');
+  const tone = row.status === 'choice' ? 'caution' : row.status === 'failed' ? 'danger' : ['done','ready','playing'].includes(row.status) ? 'good' : '';
+  actions.append(element('span','tag ' + tone,statusLabel[row.status] || row.status));
+  const base = '/queue/' + encodeURIComponent(row.seq);
+  if (['received','resolving','choice','ready'].includes(row.status)) {
+    for (const [direction,label,neighbor] of [['up','上移',rows[index-1]],['down','下移',rows[index+1]],['top','置顶',index>0 ? rows[0] : null]]) {
+      const btn=queueButton(label,b=>action(b,()=>submit(base+'/move',{direction,expectedNeighborSeq:neighbor.seq}),'已调整待播顺序'));
+      btn.disabled=!neighbor;
+      actions.append(btn);
+    }
+    actions.append(queueButton('取消', (btn) => action(btn, () => api(base + '/cancel', {}), '已取消 #' + row.seq)));
+  }
+  item.append(element('span','seq',queueView==='queue' ? String(index+1).padStart(2,'0') : '#'+row.seq), info, actions);
+  if (row.status === 'choice' || (row.status === 'received' && row.reason)) {
+    const choices = element('div','candidate-list');
+    const candidates = row.candidates || [];
+    const labels = candidates.map((t) => byline(t.title, t.artist, t.version, t.album, t.durationMs && clockTime(t.durationMs / 1000)));
+    for (const [index, track] of candidates.entries()) {
+      const label = labels[index];
+      const text = labels.indexOf(label) === labels.lastIndexOf(label) ? label : byline(label, 'ID ' + track.id);
+      choices.append(queueButton(text, (btn) => action(btn, () => api(base + '/choose', { trackId:track.id }), '已为 #' + row.seq + ' 选定版本'), 'button small outline'));
+    }
+    if (row.status === 'choice' && !row.candidates?.length && ['netease','qqmusic'].includes(row.provider)) {
+      const connect=element('a','button small primary','连接音乐平台');
+      connect.href='#music';
+      choices.append(connect,queueButton('登记已知歌曲', () => { fillQuery(row.query); catalog.registration(true, row.provider); }, 'button small outline'));
+    }
+    choices.append(queueButton('重新检索', (btn) => action(btn, () => api(base + '/retry',{}), '已请求重新检索 #' + row.seq), 'button small outline'));
+    item.append(choices);
+  }
+  return item;
+}
+
+function renderQueue() {
+  const pending = waitingRows(state);
+  const recent = state.recent || [];
+  const isQueue = queueView === 'queue';
+  id('queue-count').textContent = pending.length;
+  id('recent-count').textContent = recent.length;
+  id('tab-queue').setAttribute('aria-pressed', String(isQueue));
+  id('tab-recent').setAttribute('aria-pressed', String(!isQueue));
+  const rows = isQueue ? pending : recent;
+  if (!changed('queue', [queueView, rows])) return;
+  const content = id('queue-content');
+  if (rows.length) { content.replaceChildren(...rows.map(queueItem)); return; }
+  const empty = element('div','empty');
+  empty.append(element('strong','',isQueue ? '还没有待播歌曲' : '暂无近期记录'),
+    element('p','',isQueue ? '连接直播间后，发送「点歌 歌名 歌手」即可排队，歌手可省略。' : '播完、跳过、取消和失败的歌曲会显示在这里。'));
+  content.replaceChildren(empty);
+}
+
+for (const name of ['queue','recent']) {
+  id('tab-' + name).addEventListener('click',() => { queueView = name; if (state) renderQueue(); });
+}
+id('request-form').addEventListener('submit',(event) => {
+  event.preventDefault();
+  const query = id('query').value.trim();
+  if (!query) { notify('请输入歌名。',true); id('query').focus(); return; }
+  const body = { query, literal:true };
+  action(event.submitter, async () => {
+    const result = await submit('/queue', body);
+    if (id('query').value.trim() === query) {
+      id('query').value = '';
+      catalog.updateSearch();
+    }
+    queueView = 'queue';
+    return result;
+  }, (result) => '已加入队列' + (result.seq ? ' · #' + result.seq : ''));
+});
+id('enable-audio').addEventListener('click', () => action(id('enable-audio'), async () => {
+  await output.enable();
+  await output.poll();
+}, '本机音频输出已启用'));
+id('dispatch-toggle').addEventListener('click', () => {
+  const choice = state?.paused ? 'resume' : 'pause';
+  action(id('dispatch-toggle'), () => submit('/player/commands', { action:choice, expectedAttemptId:state.playing?.attemptId || null }),
+    choice === 'resume' ? '已继续派歌' : '已暂停派发后续歌曲');
+});
+id('skip').addEventListener('click', () => {
+  const expectedAttemptId = state?.playing?.attemptId;
+  if (expectedAttemptId) action(id('skip'), () => submit('/player/commands', { action:'skip', expectedAttemptId }), '已跳过当前曲目');
+});
+for (const button of all('[data-desktop-state]')) button.addEventListener('click', () => {
+  const target = state?.desktopTarget;
+  if (!allowedDesktopReports(target).includes(button.dataset.desktopState)) return;
+  action(button, () => api('/music/' + target.provider + '/report', { attemptId:target.attemptId, trackId:target.trackId, state:button.dataset.desktopState }), '已记录客户端实际状态');
+});
+audio.addEventListener('timeupdate', renderAudio);
+window.addEventListener('pagehide', () => output.disconnect());
+document.addEventListener('visibilitychange', () => {
+  output.checkConnection();
+  if (document.visibilityState === 'visible') { output.poll(); refresh(); }
+});
+setInterval(() => output.checkConnection(), 250);
+setInterval(() => output.poll(), 700);
+setInterval(refresh, 1500);
+refresh();

@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "BiliSongBox 直播间点歌",
+  "version": "1.0.0",
+  "description": "在已打开的 B 站直播间读取新点歌，将它送至配对的本机点歌台。",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["http://127.0.0.1/console", "http://localhost/console"],
+      "js": ["console.js"],
+      "run_at": "document_end"
+    },
+    {
+      "matches": ["https://live.bilibili.com/*"],
+      "js": ["room.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

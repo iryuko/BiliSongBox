@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="mixer" viewBox="0 0 24 24">
+    <path d="M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4"/>
+  </symbol>
+  <symbol id="settings" viewBox="0 0 24 24">
+    <path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>
+  </symbol>
+  <symbol id="screen" viewBox="0 0 24 24">
+    <rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M12 17v3m-4 0h8"/>
+  </symbol>
+  <symbol id="live" viewBox="0 0 24 24">
+    <rect x="2.5" y="7" width="19" height="13" rx="3"/><path d="m7 3 4 4m6-4-4 4m-5 5v2m8-2v2"/>
+  </symbol>
+  <symbol id="music" viewBox="0 0 24 24">
+    <path d="M8 17V7l12-3v10M8 10l12-3"/><ellipse cx="5.5" cy="18" rx="2.5" ry="2"/><ellipse cx="17.5" cy="15" rx="2.5" ry="2"/>
+  </symbol>
+  <symbol id="speaker" viewBox="0 0 24 24">
+    <path d="M3 9h4l5-4v14l-5-4H3zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>
+  </symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="3"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8z"/></symbol>
+  <symbol id="skip" viewBox="0 0 24 24"><path d="m4 5 11 7-11 7zm15 0v14"/></symbol>
+  <symbol id="queue" viewBox="0 0 24 24">
+    <path d="M3 6h14M3 11h9M3 16h6m9 1V9l4 1.5"/><ellipse cx="15.5" cy="18" rx="2.5" ry="2"/>
+  </symbol>
+  <symbol id="mic" viewBox="0 0 24 24">
+    <rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3m-3.5 0h7"/>
+  </symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="library" viewBox="0 0 24 24">
+    <path d="M4 5v15m5-15v15m3.5-14.5 4-1 4 15-4 1z"/>
+  </symbol>
+  <symbol id="message" viewBox="0 0 24 24">
+    <path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-6 4V5a1 1 0 0 1 1-1zM7 9h10m-10 4h7"/>
+  </symbol>
+  <symbol id="signal" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></symbol>
+  <symbol id="order" viewBox="0 0 24 24"><path d="M4 6h11M4 12h8m-8 6h5m9-11v13m-4-4 4 4 4-4"/></symbol>
+</svg>

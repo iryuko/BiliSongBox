@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>直播展示 · BiliSongBox</title>
+  <link rel="icon" href="/assets/icon.png" type="image/png">
+  <link rel="stylesheet" href="/assets/overlay.css">
+  <script type="module" src="/assets/overlay.js"></script>
+</head>
+<body>
+  <main class="overlay-card" aria-label="直播点歌">
+    <div class="overlay-label"><span aria-hidden="true" class="bars"><i></i><i></i><i></i><i></i></span><span id="overlay-label">点歌台</span></div>
+    <h1 id="overlay-title">正在连接</h1>
+    <p id="overlay-byline" hidden></p>
+    <section id="upcoming" aria-labelledby="upcoming-label" hidden>
+      <h2 id="upcoming-label">接下来</h2><ol id="upcoming-tracks"></ol>
+    </section>
+  </main>
+</body>
+</html>

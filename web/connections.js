@@ -1,0 +1,209 @@
+import {element,providerLabel} from './view.js';
+import {badge,diagnostics,renderSource,sourceNames} from './source-panel.js';
+
+const id = name => document.getElementById(name);
+const field = (name,value) => {
+  const input=id(name);
+  if (input.matches(':focus') || input.dataset.edited) return;
+  if (input.type==='checkbox') input.checked=Boolean(value);
+  else if (input.value!==String(value??'')) input.value=value??'';
+};
+function cleanForm(form) {
+  for (const input of form.elements) {
+    if (input.type==='password'||input.id==='netease-private-key') input.value='';
+    delete input.dataset.edited;
+  }
+}
+const catalogLabel={'qq-api':'腾讯音乐官方目录','netease-cli':'网易云官方目录','web-index':'公开歌曲页索引',local:'已登记曲目'};
+function writeResult(node,text) {if(node.textContent!==text) node.textContent=text;}
+function installReply(pair) {
+  const nonce=crypto.randomUUID();
+  return new Promise((resolve,reject)=>{
+    const done=() => {window.removeEventListener('message',reply);clearTimeout(timer);};
+    function reply(e) {
+      if(e.source!==window||e.origin!==location.origin||e.data?.type!=='songbox:paired'||e.data?.nonce!==nonce) return;
+      done();
+      if(e.data.ok===true) resolve(); else reject(new Error('扩展未能保存配对。刷新此页并重试。'));
+    }
+    const timer=setTimeout(()=>{done();reject(new Error('本机服务未收到扩展的配对回执。确认扩展已启用，然后刷新本页。'));},4500);
+    window.addEventListener('message',reply);
+    window.postMessage({type:'songbox:pair',nonce,token:pair.token,roomId:pair.roomId},location.origin);
+  });
+}
+
+export class ConnectionPanel {
+  constructor(api,action,stateOf) {
+    this.api=api;
+    this.stateOf=stateOf;
+    this.lastSource='';
+    const onForm=(formId,task,done) => {
+      const form=id(formId);
+      form.addEventListener('input',e=>{e.target.dataset.edited='1';});
+      form.addEventListener('submit',e=>{
+        e.preventDefault();
+        action(e.submitter,async()=>{const res=await task(); cleanForm(form); return res;},done);
+      });
+    };
+    const room=()=>id('room-id').value.trim();
+    onForm('room-form',()=>api('/settings',{roomId:room()}),'已保存直播间');
+    onForm('log-form',async()=>{
+      const reply=await api('/settings',{roomId:room(),logPath:id('log-path').value.trim()});
+      cleanForm(id('room-form')); return reply;
+    },res=>res.settings.logPath?'已保存日志，开始监听新弹幕':'已停止监听该文件');
+    onForm('official-form',async()=>{
+      const data={roomId:room()};
+      for (const [key,entry] of [['identityCode','identity-code'],['appId','app-id'],['accessKeyId','access-id'],['accessKeySecret','access-secret']])
+        if (id(entry).value.trim()) data[key]=id(entry).value.trim();
+      const res=await api('/connections/bilibili',data,14000);
+      cleanForm(id('room-form')); return res;
+    },res=>res.source.channels.openlive.detail || '已保存开放平台设置');
+    onForm('default-form',()=>api('/settings',{defaultProvider:id('default-provider').value}),'已保存查歌顺序');
+    const loginError=id('netease-login-error');
+    const authLink=id('netease-authorize-link');
+    const qr=id('netease-qr');
+    const qrImage=id('netease-qr-image');
+    let challengeGeneration=0;
+    function clearChallenge() {
+      challengeGeneration++;
+      authLink.hidden=true;
+      authLink.removeAttribute('href');
+      qr.hidden=true;
+      qrImage.removeAttribute('src');
+    }
+    onForm('netease-key-form',async()=>{
+      const result=await api('/connections/netease/credentials',{
+        appId:id('netease-app-id').value.trim(),privateKey:id('netease-private-key').value.trim(),
+      },19000);
+      loginError.hidden=true;
+      clearChallenge();
+      return result;
+    },result=>result.detail);
+    for (const key of ['netease','qqmusic']) {
+      onForm(key+'-form',async()=>{
+        const body={useAsDefault:true,dispatchEnabled:id(key+'-dispatch').checked};
+        if (key==='netease') body.useCatalog=id('netease-catalog').checked;
+        if (key==='qqmusic'&&id('qq-key').value.trim()) body.apiKey=id('qq-key').value.trim();
+        const result=await api('/connections/'+key,body,14000);
+        id('test-provider').value=key;
+        return result;
+      },'已保存，观众点歌默认使用'+providerLabel[key]);
+    }
+    onForm('test-music-form',async()=>{
+      const key=id('test-provider').value;
+      const result=await api('/connections/'+key+'/test',{query:id('test-query').value.trim()},16000);
+      if (key==='netease' && result.catalog?.authorized===true) clearChallenge();
+      return result;
+    },res=>res.catalog.detail);
+    id('netease-login').addEventListener('click', e=>action(e.currentTarget,async()=>{
+      clearChallenge();
+      const generation=challengeGeneration;
+      loginError.hidden=true;
+      let res;
+      try {
+        res=await api('/connections/netease/login',{},18500);
+      } catch (err) {
+        if (generation===challengeGeneration && err.status===422) {
+          id('netease-key-details').open=true;
+          loginError.textContent=err.message;
+          loginError.hidden=false;
+        }
+        throw err;
+      }
+      if (generation!==challengeGeneration) return {detail:'授权设置已改变，请重新获取二维码'};
+      if(res.status==='authorization_required'&&res.url) {
+        const url=new URL(res.url);
+        if (url.protocol!=='https:' || url.username || url.password) throw new Error('授权入口无效');
+        authLink.href=url.href; authLink.hidden=false;
+        if (typeof res.qrDataUrl==='string' && res.qrDataUrl.startsWith('data:image/png;base64,')) {
+          qrImage.src=res.qrDataUrl;
+          qr.hidden=false;
+        }
+      }
+      return res;
+    },res=>res.detail || '请按网易云授权提示操作'));
+    id('pick-log').onclick=e=>action(e.currentTarget,async()=>{
+      const res=await api('/source/log-file',{},125000);
+      if (res.path) {id('log-path').value=res.path; id('log-path').dataset.edited='1';}
+      return res;
+    },res=>res.path?'已选文件，点击保存日志设置开始监听':'');
+    id('copy-extension-path').onclick=e=>action(e.currentTarget,async()=>{
+      const path=stateOf().extensionDirectory;
+      try {await navigator.clipboard.writeText(path); return '已复制扩展文件夹路径';}
+      catch {id('folder-path').hidden=false;id('folder-path').textContent=path;return '可以复制下方显示的文件夹路径';}
+    },msg=>msg);
+    id('pair-browser').onclick=e=>action(e.currentTarget,async()=>{
+      if(!room()) {id('room-id').focus();throw new Error('请先填入你在浏览器打开的直播间网址或房号');}
+      await api('/settings',{roomId:room()});
+      cleanForm(id('room-form'));
+      if(document.documentElement.dataset.songboxReceiver!=='1') {
+        id('extension-install').open=true;
+        throw new Error('当前浏览器尚未加载弹幕扩展。按首次安装步骤操作，然后刷新本页。');
+      }
+      await installReply(await api('/browser/pair',{}));
+    },'浏览器已配对。打开该房间，保持右侧弹幕列表可见。');
+    id('unpair-browser').onclick=e=>action(e.currentTarget,()=>api('/browser/unpair',{}),'已解除浏览器配对');
+    this.diagnose=(button,name,mode)=>action(button,()=>api('/source/'+name,{mode},14000),
+      name==='probes'?'可发送显示的短语检查接收，点歌照常进入队列':'已重新连接该来源');
+  }
+
+  render(s) {
+    const cfg=s.connections;
+    const channels={browser:s.browser,...s.source.channels};
+    field('room-id',s.settings.roomId);
+    field('log-path',s.settings.logPath);
+    field('app-id',cfg.openlive.appId);
+    field('default-provider',s.settings.defaultProvider);
+    for (const [name,has] of [['identity-code',cfg.openlive.hasIdentityCode],['access-id',cfg.openlive.hasAccessKeyId],
+          ['access-secret',cfg.openlive.hasAccessKeySecret],['qq-key',cfg.qqmusic.hasApiKey]]) {
+      id(name).placeholder=has?'已配置，留空保留原值':'尚未填写';
+    }
+    badge(id('browser-status'),s.browser);
+    badge(id('log-status'),channels.logtail);
+    badge(id('official-status'),channels.openlive);
+    writeResult(id('browser-detail'),s.browser.detail || '等待浏览器配对');
+    id('unpair-browser').hidden=!s.browser.paired;
+    const href=id('open-room');
+    if(s.settings.roomId) {href.href='https://live.bilibili.com/'+encodeURIComponent(s.settings.roomId);href.removeAttribute('aria-disabled');}
+    else {href.removeAttribute('href');href.setAttribute('aria-disabled','true');}
+    const active=Object.entries(channels).filter(([,c])=>['connected','listening','receiving'].includes(c?.status)).map(([key])=>sourceNames[key]);
+    writeResult(id('live-summary'),active.length?['房间 '+s.settings.roomId,...active].join(' · '):s.settings.roomId?'房间 '+s.settings.roomId+' · 等待弹幕接入':'等待接入弹幕');
+    writeResult(id('music-summary'),s.settings.defaultProvider === 'local' ? '平台优先，本地补充' : '优先查找'+providerLabel[s.settings.defaultProvider]);
+    const snapshot=JSON.stringify(channels);
+    if (this.lastSource!==snapshot) {
+      renderSource(id('source-brief'),channels);
+      diagnostics(id('log-diagnostics'),channels.logtail,'logtail',this.diagnose);
+      diagnostics(id('official-diagnostics'),channels.openlive,'openlive',this.diagnose);
+      this.lastSource=snapshot;
+    }
+    field('netease-catalog',cfg.netease.useCatalog);
+    for(const key of ['netease','qqmusic']){
+      const card=document.querySelector('[data-music="'+key+'"]');
+      const p=s.music.providers.find(p=>p.id===key);
+      card.hidden=!p;
+      if(!p) continue;
+      const settings=cfg[key];
+      field(key+'-dispatch',settings.dispatchEnabled || (settings.canDispatch && !settings.dispatchConfigured));
+      id(key+'-dispatch').disabled=!settings.canDispatch;
+      const b=id(key+'-badge');
+      b.className='tag '+(s.settings.defaultProvider===key?'good':'');
+      b.textContent=s.settings.defaultProvider===key?'当前默认音源':'可选择';
+      if(key==='netease'){
+        field('netease-app-id',p.credentialAppId || '');
+        writeResult(id('netease-key-state'),p.credentialsPending?'已保存新凭据，完成网易云目录授权后请测试查歌。'
+          :p.profileCredentialsConfigured?'本机凭据已通过目录验证。':'');
+      }
+      const catalog=key==='netease' && cfg.netease.useCatalog && p.cliDetected===false ? '未检测到官方目录工具'
+        : p.catalogSource==='local'&&key==='qqmusic' ? '尚未配置查询 Key'
+        : p.test?.catalog?.authorized===true ? '目录授权已通过'
+        : p.test?.catalog?.authorized===false ? '需要重新授权' : catalogLabel[p.catalogSource] || '等待检测';
+      const native=p.nativeDispatch?'已检测到客户端点播入口':!settings.canDispatch?'当前系统需在客户端手动播放'
+        :p.clientDetected?'已检测到客户端'+(settings.dispatchEnabled?'，点播入口待确认':'，自动点播尚未启用')
+        :settings.dispatchEnabled?'已启用自动点播，等待检测客户端':'自动点播尚未启用';
+      writeResult(id(key+'-connection'), '曲目检索 · '+catalog+'。客户端 · '+native+'。'+(p.playbackConfirmed?'已核对本次实际播放。':p.nativeObservation?'已发现系统媒体会话。':''));
+    }
+    const test=s.music.providers.find(p=>p.id===id('test-provider').value)?.test;
+    writeResult(id('music-test-result'),test ? '「'+test.query+'」 '+(test.catalog.detail || '')+
+      (test.catalog.searchVerified?' · 在线结果 '+test.catalog.count+' 首，其中精确匹配 '+test.catalog.matched+' 首。':'')+
+      (test.desktop?.detail?' '+test.desktop.detail:'') : '检测使用已保存的连接，不会播放歌曲。');
+  }
+}

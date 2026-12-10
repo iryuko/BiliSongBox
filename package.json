@@ -1,0 +1,27 @@
+{
+  "name": "bili-songbox",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test \"tests/*.test.js\"",
+    "test:core": "node --test tests/core.test.js",
+    "test:e2e": "node --test tests/http.test.js",
+    "test:browser": "node --test \"tests/browser/*.test.js\"",
+    "test:contracts": "node --test tests/sources.test.js tests/desktop.test.js",
+    "test:reference": "node --test tests/reference/upstream.test.cjs"
+  },
+  "dependencies": {
+    "@music163/ncm-cli": "0.1.7",
+    "express": "^5.2.1",
+    "qrcode": "1.5.4",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}
