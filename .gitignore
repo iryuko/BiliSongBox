@@ -10,3 +10,4 @@ data/
 *.pem
 *.key
 .DS_Store
+dist/

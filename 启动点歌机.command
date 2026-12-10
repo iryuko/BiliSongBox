@@ -1,6 +1,10 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
+if [ -x ./runtime/node ]; then
+  export PATH="$PWD/runtime:$PATH"
+  exec ./runtime/node src/server.js --open
+fi
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 if ! command -v node >/dev/null && [ -x /Applications/ChatGPT.app/Contents/Resources/node ]; then
   export PATH="/Applications/ChatGPT.app/Contents/Resources:$PATH"

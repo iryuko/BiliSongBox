@@ -4,10 +4,12 @@
 
 ## 下载测试版
 
-1. [下载项目 ZIP](https://github.com/iryuko/BiliSongBox/archive/refs/heads/main.zip)，完整解压到一个文件夹。需要用 Git 跟进更新时，可运行 `git clone https://github.com/iryuko/BiliSongBox.git`，之后在项目目录运行 `git pull`。
-2. 安装带 npm 的 [Node.js 24](https://nodejs.org/en/download)。macOS 双击 `启动点歌机.command`，Windows 双击 `启动点歌机.cmd`。首次启动会联网安装依赖，请保持终端窗口打开。也可以在解压后的项目目录运行下方的 `npm ci` 和 `npm start`。
+1. 在 [GitHub Releases](https://github.com/iryuko/BiliSongBox/releases) 中展开对应版本的 **Assets**。普通 Intel / AMD 64 位 Windows 电脑选 `windows-x64.zip`，Windows ARM 电脑选 `windows-arm64.zip`。Mac 的 M 系列芯片选 `macos-arm64.zip`，Intel 芯片选 `macos-x64.zip`。Windows 可在「设置 → 系统 → 关于 → 系统类型」查看架构。
+2. 将下载的 ZIP **全部解压**到当前用户可写入的文件夹。Windows 双击里面的 `启动点歌机.cmd`，Mac 双击 `启动点歌机.command`，保持启动窗口打开。便携包自带 Node.js 和运行依赖，首次本地试听也可以离线。GitHub 另列的 **Source code** 是开发用源码，启动方式见下文。
 3. [打开本机点歌台](http://127.0.0.1:17321/console)，点「启用本机播放」，在「主播加歌」输入 `星轨 SongBox` 并加入队列。听完后在「最近记录」查看结果。这首随附短曲可以在连接 B 站或音乐账号之前试听。
 4. 要试真实弹幕，按下一节配对浏览器扩展。需要反馈问题时，可在 [GitHub Issues](https://github.com/iryuko/BiliSongBox/issues) 写明操作系统、使用的版本或提交号、复现步骤和实际表现。
+
+更新便携包时，先关闭旧点歌机的启动窗口，将新版解压到新目录，再将旧目录的 `data` 文件夹和自己创建的 `.env` 复制进去。队列、音乐授权等本机数据保存在这里。浏览器扩展如果仍指向旧目录，请在扩展管理页重新加载新版目录并核对配对状态。
 
 ## 在 Mac 上从直播间网页点歌
 
@@ -18,9 +20,9 @@
 
 网页扩展只读取当前房间页面新增的普通点歌。关闭房间、浏览器休眠或网站改变聊天列表结构时，设置页会显示网页连接或面板识别状态。需要在关闭网页后继续收单时，可以同时配置官方实时，或接入有普通弹幕正文的日志。Mac 上可以验证收单、调序和播放。观众能否听见音乐，要用实际推流软件、采集音轨和观众端另外验证。
 
-## 先在自己的电脑试播
+## 从源码启动和本机试播
 
-1. 安装包含 npm 的 Node.js 24。Mac 双击 `启动点歌机.command`，Windows 双击 `启动点歌机.cmd`。首次会安装运行依赖，随后打开本机控制台。本目录已安装依赖时，也可以直接运行 `node src/server.js`。使用 `.env` 配置时用 `npm start` 或启动器。[Node.js 下载](https://nodejs.org/en/download)
+1. 使用源码时先安装包含 npm 的 Node.js 24。Mac 双击 `启动点歌机.command`，Windows 双击 `启动点歌机.cmd`。首次会安装运行依赖，随后打开本机控制台。本目录已安装依赖时，也可以直接运行 `node src/server.js`。使用 `.env` 配置时用 `npm start` 或启动器。[Node.js 下载](https://nodejs.org/en/download)
 2. 在控制台点 **启用本机播放**。展开「曲库」，点「星轨」填入歌名，再点「加入队列」。用同样的方式加「雨后」。两首都是随项目附带的原创短音频，各约 4.64 秒。第一首播放时可以看见第二首排队，播放完成后两首进入「最近记录」。一个标签页持有声音输出，其他窗口可以查看和操作。[本机控制台](http://127.0.0.1:17321/console)
 3. 在 OBS 或直播姬支持的浏览器源中填入展示地址。透明叠加页只显示曲目信息。本地试听时采集播放标签页或其输出设备，用网易云或 QQ 音乐时采集对应音乐客户端。正式开播前用本地录制及另一台设备复听。[直播展示页](http://127.0.0.1:17321/overlay)
 
