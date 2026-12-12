@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import metadata from '../package.json' with { type: 'json' };
 import { QueueEngine, problem } from './core/queue.js';
 import { LocalPlayer } from './music/local.js';
 import { SourceManager } from './sources.js';
@@ -212,7 +213,7 @@ function makeService({ engine, local, providers, options, guard, profile, env })
   app.get('/overlay', (req, res) => res.sendFile(path.join(web, 'overlay.html')));
   app.use('/assets', express.static(web, { index: false, dotfiles: 'deny' }));
   app.get('/api/v1/health', (req, res) =>
-    res.json({ application: 'BiliSongBox', alive: true, version: '0.1.0', profile }),
+    res.json({ application: 'BiliSongBox', alive: true, version: metadata.version, profile }),
   );
   app.get('/api/v1/display', (req, res) => {
     const rows = engine.rows();

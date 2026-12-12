@@ -53,7 +53,9 @@ def check_run(stage, port, log, expected=None):
                     raise RuntimeError("Launcher exited before startup")
                 try:
                     with client.open(root + "/api/v1/health", timeout=2) as resp:
-                        assert json.load(resp)["application"] == "BiliSongBox"
+                        health = json.load(resp)
+                        assert health["application"] == "BiliSongBox"
+                        assert health["version"] == json.loads((stage / "package.json").read_text(encoding="utf-8"))["version"]
                     break
                 except (OSError, urllib.error.URLError):
                     time.sleep(0.2)
@@ -61,6 +63,14 @@ def check_run(stage, port, log, expected=None):
                 raise RuntimeError("Timed out waiting for the packaged launcher")
             assert "主播加歌" in client.open(root + "/console").read().decode()
             assert client.open(root + "/assets/icons.svg").status == 200
+            if expected is None:
+                for asset in ("palette.css", "console.css", "companion.css", "theme.js", "fox.js", "mark.svg"):
+                    with client.open(root + "/assets/" + asset) as response:
+                        assert response.status == 200 and response.read(1), asset
+                for name in ("companion", "fox", "fox-cue", "fox-request", "fox-listen", "fox-sing",
+                             "fox-thanks", "seaside-day", "seaside-night", "sleeves"):
+                    with client.open(root + "/assets/art/" + name + ".webp") as response:
+                        assert response.read(12)[8:] == b"WEBP", name
             state = json.load(client.open(root + "/api/v1/state"))
             tracks = {row["title"]: row for row in state["music"]["localTracks"]}
             assert {"星轨", "雨后"} <= tracks.keys()
