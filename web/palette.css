@@ -1,0 +1,86 @@
+/* The console, local launcher and transparent stream card share the same paints.
+   Only the console opts into night mode, independently of the OBS scene. */
+:root {
+  color-scheme: light;
+  --ink: #422a2d;
+  --quiet: #63433f;
+  --muted: #71544e;
+  --accent: #903644;
+  --coral: #e58062;
+  --focus: #a43e48;
+  --fill: linear-gradient(110deg,#ad494d,#8b3444);
+  --on-fill: #fffaf0;
+  --play: #532e36;
+  --on-play: #fff8ea;
+  --nav: var(--fill);
+  --on-nav: var(--on-fill);
+  --spark: #ffce8f;
+  --brand-shadow: #efad64;
+
+  --paper: #f9e9d8;
+  --background: radial-gradient(ellipse at 90% 100%,#f1cfcd,transparent 58%),
+    linear-gradient(125deg,#f6ddc8,var(--paper) 26%,#fcf0dd 55%,#f4e0cf);
+  --rail: #fbe5d1;
+  --sidebar: linear-gradient(165deg,#f9dac3,var(--rail) 46%,#f6d2bf);
+  --panel: #fffbf3f5;
+  --rose-panel: #ffddd0;
+  --wash: #f6e4d3;
+  --selected: #f7d3c1;
+  --field: #fffdf7;
+  --glass: #fffaf0cc;
+  --edge: #80402a29;
+  --rim: #fffaf0db;
+  --shadow: 0 9px 23px #72371d0d, 0 2px 5px #693c1b08;
+  --sky: #ffdfc3;
+  --sky-end: #fff0da;
+  --daylight: linear-gradient(120deg,#ffdfab85,#ffd09d18 49%,#ffb65f0f);
+
+  --good: #345e4d;
+  --mint: #deecdd;
+  --online: #488365;
+  --gold: #805017;
+  --cream: #fff0cb;
+  --danger: #9b283c;
+}
+
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --ink: #fff1dd;
+  --quiet: #efd9d1;
+  --muted: #d2b6b2;
+  --accent: #ffca91;
+  --coral: #ff9e8f;
+  --focus: #ffc789;
+  --fill: linear-gradient(110deg,#ffb28e,#ff948d);
+  --on-fill: #49222b;
+  --play: #ffca91;
+  --on-play: #471e2a;
+  --nav: linear-gradient(115deg,#723a49,#603243);
+  --on-nav: #ffdfb0;
+  --spark: #ffbe83;
+  --brand-shadow: #ac4746;
+
+  --paper: #211a28;
+  --background: radial-gradient(ellipse at 90% 100%,#402637,transparent 60%),
+    linear-gradient(125deg,#322538,var(--paper) 52%,#2b1d30);
+  --rail: #382635;
+  --sidebar: linear-gradient(165deg,#422738,var(--rail) 50%,#2d2231);
+  --panel: #332737f7;
+  --rose-panel: #4d2e3f;
+  --wash: #433245;
+  --selected: #603a47;
+  --field: #231a28;
+  --glass: #ffcfb617;
+  --edge: #ffc6a634;
+  --rim: #ffe0bf26;
+  --shadow: 0 9px 23px #1309142b, 0 2px 4px #0c081609;
+  --sky: #271b35;
+  --sky-end: #211b32;
+
+  --good: #b3e0c1;
+  --mint: #2d433e;
+  --online: #95d3ac;
+  --gold: #ffda92;
+  --cream: #533a32;
+  --danger: #ffada6;
+}

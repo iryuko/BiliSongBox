@@ -6,6 +6,39 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { createSongBox } from '../../src/app.js';
 
+test('启动页与点歌台共用日间配色，切换到夜间不改变直播卡片的透明背景', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'songbox-palette-'));
+  const app = await createSongBox({ dataDir: dir, profile: 'test', desktopProviders: [] });
+  let browser;
+  t.after(async () => {
+    await browser?.close();
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const origin = 'http://127.0.0.1:' + await app.listen(0);
+  browser = await chromium.launch({ channel: process.env.BILISONGBOX_CHROME_CHANNEL || undefined });
+  const page = await browser.newPage({ viewport: { width: 320, height: 820 }, reducedMotion: 'reduce' });
+  const color = selector => page.locator(selector).evaluate(el => getComputedStyle(el).color);
+  await page.goto(new URL('../../web/index.html', import.meta.url).href);
+  const day = await color('h1');
+  await page.goto(origin + '/console');
+  await page.locator('#service-status.online').waitFor();
+  assert.equal(await color('#playing-title'), day);
+  await page.locator('#theme-toggle').click();
+  assert.notEqual(await color('#playing-title'), day);
+  await page.locator('#menu-toggle').click();
+  await page.locator('#tab-bilibili').click();
+  await page.locator('#extension-install summary').click();
+  const copy = page.locator('#copy-extension-path');
+  assert.ok(await copy.evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth),
+    '复制路径按钮的文字应完整显示');
+  await page.goto(origin + '/overlay');
+  assert.equal(await color('#overlay-title'), day);
+  for (const selector of ['html', 'body']) {
+    assert.equal(await page.locator(selector).evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+  }
+});
+
 test('日夜切换保留输入，表情跟随新单、播放确认和断线，减弱动态时保留状态', { timeout: 30000 }, async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'songbox-appearance-'));
   const app = await createSongBox({ dataDir: dir, profile: 'test', desktopProviders: [] });

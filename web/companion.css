@@ -1,7 +1,7 @@
 .companion { position: relative; aspect-ratio: 1; }
 .companion::before {
   content: ""; position: absolute; inset: 0; background: url("art/companion.webp") 0% 0% / 200% 200%;
-  filter: drop-shadow(0 5px 6px #2031531c); transform-origin: 50% 93%;
+  filter: drop-shadow(0 5px 6px #50202a21); transform-origin: 50% 93%;
 }
 .is-playing .companion::before { background-position: 100% 0%; }
 .has-request .companion::before { background-position: 0% 100%; }

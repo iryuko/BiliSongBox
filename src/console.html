@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>点歌台 · BiliSongBox</title>
-  <link rel="icon" href="/assets/icon.png" type="image/png">
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
   <script src="/assets/theme.js"></script>
+  <link rel="stylesheet" href="/assets/palette.css">
   <link rel="stylesheet" href="/assets/companion.css">
   <link rel="stylesheet" href="/assets/console.css">
   <script type="module" src="/assets/console.js"></script>
@@ -151,10 +152,10 @@
             <p class="muted">适合在 Mac 上试用。让 Chrome 或 Edge 保持直播间标签页打开，观众发来的「点歌 歌名 歌手」会自动进入队列。歌手可省略。</p>
             <details id="extension-install" class="instructions"><summary>首次使用，安装浏览器扩展</summary>
               <ol><li>在 Chrome 打开 <code>chrome://extensions</code>，或在 Edge 打开 <code>edge://extensions</code>。</li>
-              <li>启用「开发者模式」，点「加载已解压的扩展程序」，选择本项目的 <code>browser-extension</code> 文件夹。<button type="button" class="plain-button" id="copy-extension-path">复制文件夹路径</button></li>
+              <li>启用「开发者模式」，点「加载已解压的扩展程序」，选择本项目的 <code>browser-extension</code> 文件夹。<button type="button" class="button small outline" id="copy-extension-path">复制文件夹路径</button></li>
               <li>刷新本页和已打开的直播间标签页，再点击「配对当前浏览器」。</li></ol><code id="folder-path" hidden></code>
             </details>
-            <div class="button-row wrap"><button id="pair-browser" type="button" class="button primary">配对当前浏览器</button><a id="open-room" class="button outline" target="_blank" rel="noopener noreferrer" aria-disabled="true">打开直播间 ↗</a><button type="button" class="plain-button" id="unpair-browser" hidden>解除配对</button></div>
+            <div class="button-row wrap"><button id="pair-browser" type="button" class="button primary">配对当前浏览器</button><a id="open-room" class="button outline" target="_blank" rel="noopener noreferrer" aria-disabled="true">打开直播间 ↗</a><button type="button" class="button small outline" id="unpair-browser" hidden>解除配对</button></div>
             <p class="field-note connection-result" id="browser-detail" aria-live="polite"></p>
           </section>
           <details class="panel connection-details" id="log-details"><summary><strong>从弹幕日志接收</strong><span id="log-status" class="tag"></span></summary>
