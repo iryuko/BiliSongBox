@@ -10,6 +10,21 @@ export function waitingRows(state) {
   return (state.queue || []).filter((row) => !state.playing || row.seq !== state.playing.seq);
 }
 
+let lastSequence = null;
+let reactionTimer;
+export function reactToRequests({ queue, playing, recent = [] }) {
+  // A move, reload or removal should never trigger the new-song expression.
+  let latest = playing?.seq || 0;
+  for (const row of queue) latest = Math.max(latest, row.seq);
+  for (const row of recent) latest = Math.max(latest, row.seq);
+  if (lastSequence !== null && latest > lastSequence) {
+    clearTimeout(reactionTimer);
+    document.body.classList.add('has-request');
+    reactionTimer = setTimeout(() => document.body.classList.remove('has-request'), 2000);
+  }
+  lastSequence = Math.max(lastSequence ?? 0, latest);
+}
+
 export function playbackLabel(row, target) {
   if (!row) return '当前播放';
   if (target && target.attemptId === row.attemptId) {
@@ -44,3 +59,12 @@ export function element(tag, className, text) {
 }
 
 export function byline(...parts) { return parts.filter(Boolean).join(' · '); }
+
+// Decorative covers are stable when songs move between the library and the queue.
+export function sleeve(title = '') {
+  const index = title === '星轨' ? 0 : title === '雨后' ? 1
+    : Array.from(title || '').reduce((sum, ch) => sum + ch.codePointAt(0), 0) % 4;
+  const cover = element('span', 'sleeve sleeve-' + index);
+  cover.setAttribute('aria-hidden', 'true');
+  return cover;
+}

@@ -1,5 +1,5 @@
 import { createApi } from './api.js';
-import { element, byline, statusLabel, waitingRows } from './view.js';
+import { element, byline, reactToRequests, statusLabel, waitingRows } from './view.js';
 
 const api = createApi();
 const id = (name) => document.getElementById(name);
@@ -7,6 +7,9 @@ let lastView = '';
 
 function render(state) {
   const now = state.playing;
+  reactToRequests(state);
+  document.body.classList.remove('offline');
+  document.body.classList.toggle('is-playing', now?.status === 'playing');
   const next = waitingRows(state).slice(0, 3);
   const signature = JSON.stringify([now, next]);
   if (signature === lastView) return;
@@ -29,6 +32,8 @@ async function refresh() {
     render(await api('/display'));
   } catch {
     lastView = '';
+    document.body.classList.add('offline');
+    document.body.classList.remove('is-playing');
     id('overlay-label').textContent = '直播点歌';
     id('overlay-title').textContent = '正在重连';
     id('overlay-byline').hidden = true;

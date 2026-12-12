@@ -3,9 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
   <title>点歌台 · BiliSongBox</title>
   <link rel="icon" href="/assets/icon.png" type="image/png">
+  <script src="/assets/theme.js"></script>
+  <link rel="stylesheet" href="/assets/companion.css">
   <link rel="stylesheet" href="/assets/console.css">
   <script type="module" src="/assets/console.js"></script>
 </head>
@@ -24,19 +26,36 @@
           <a id="tab-music" href="#music" aria-label="连接音乐平台" aria-describedby="music-summary"><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#music"></use></svg><strong>音乐平台</strong><small id="music-summary">网易云音乐 · QQ 音乐</small></a>
         </div>
       </details>
-      <a class="nav-row overlay-link" href="/overlay" target="_blank" rel="noopener"><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#screen"></use></svg>直播展示页 <span aria-hidden="true">↗</span></a>
     </nav>
-    <span id="service-status" class="service-status"><i></i><span>连接本机服务…</span></span>
+    <div class="studio">
+      <div class="companion" aria-hidden="true">
+        <svg class="icon"><use href="/assets/icons.svg#note"></use></svg>
+        <svg class="icon"><use href="/assets/icons.svg#sparkle"></use></svg>
+      </div>
+      <span id="service-status" class="service-status"><i></i><span>连接本机服务…</span></span>
+    </div>
   </aside>
 
   <main class="shell">
     <noscript><p class="notice">请启用 JavaScript，以连接本机点歌服务。</p></noscript>
+    <header class="page-head">
+      <h1 id="console-heading">点歌台<svg aria-hidden="true" viewBox="0 0 31 27"><path d="M6 12 8 3M15 16l9-10M19 23l9-2"/></svg></h1>
+      <h1 id="settings-heading" hidden>连接设置</h1>
+      <a class="overlay-link button" href="/overlay" target="_blank" rel="noopener"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#screen"></use></svg>直播展示页<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#external"></use></svg></a>
+      <button id="theme-toggle" type="button" class="button" aria-label="夜间模式" aria-pressed="false">
+        <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#moon"></use></svg>
+        <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#sun"></use></svg>
+      </button>
+    </header>
     <p id="network-warning" class="notice warning" role="status" hidden></p>
     <section id="console-page" aria-labelledby="console-heading">
-      <div class="page-head">
-        <h1 id="console-heading">点歌台</h1>
-      </div>
       <section class="playback" aria-labelledby="playing-title">
+        <div class="seascape" aria-hidden="true">
+          <i class="glint"></i><i class="glint"></i><i class="glint"></i>
+          <svg class="icon"><use href="/assets/icons.svg#note"></use></svg>
+          <svg class="icon"><use href="/assets/icons.svg#music"></use></svg>
+          <svg class="icon"><use href="/assets/icons.svg#note"></use></svg>
+        </div>
         <div class="player-copy">
           <div class="playback-label"><span class="meter" aria-hidden="true"><i></i><i></i><i></i></span><span id="playing-label">当前播放</span></div>
           <h2 id="playing-title">等待播放</h2>
@@ -46,10 +65,9 @@
             <button class="button outline" id="dispatch-toggle" type="button" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#pause"></use></svg><span id="dispatch-caption">暂停派歌</span></button>
             <button class="button outline" id="skip" type="button" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#skip"></use></svg>切歌</button>
           </div>
-          <p id="audio-note" class="playback-note">本地曲目从启用播放的标签页输出。</p>
+          <p id="audio-note" class="playback-note">启用后，本地歌曲将在此标签页播放</p>
           <div id="progress" class="progress" hidden><progress id="song-progress" value="0" max="1" aria-label="本机播放进度"></progress><span id="progress-time"></span></div>
         </div>
-        <div class="turntable" aria-hidden="true"><i class="record"></i><i class="arm"></i><i class="dial"></i></div>
       </section>
       <div class="workbench">
         <div class="primary-column">
@@ -78,15 +96,19 @@
 
         <aside class="side-column" aria-label="点歌与来源">
           <section class="panel request-panel" aria-labelledby="request-heading">
-            <div class="panel-head"><h2 id="request-heading"><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#mic"></use></svg>主播加歌</h2></div>
+            <div class="panel-head"><h2 id="request-heading"><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#mic"></use></svg>主播加歌</h2>
+              <svg class="waveform" aria-hidden="true" viewBox="0 0 92 32"><path d="M2 15v2m6-5v8m6-12v16m6-14v12m6-7v2m6-8v14m6-19v24m6-17v10m6-8v6m6-9v12m6-20v28m6-23v18m6-13v8m6-10v12m6-8v4"/></svg>
+            </div>
             <form id="request-form" class="form-stack">
-              <label for="query">歌名</label>
-              <input id="query" name="query" type="text" placeholder="歌名，或歌名 + 歌手" required maxlength="180" autocomplete="off">
+              <label class="search-field" for="query">
+                <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#search"></use></svg>
+                <input id="query" name="query" type="text" aria-label="歌名" placeholder="输入歌名，可加歌手" required maxlength="180" autocomplete="off">
+              </label>
               <button class="button primary" id="add-song" type="submit" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#plus"></use></svg>加入队列</button>
             </form>
           </section>
           <details class="panel library-panel">
-            <summary><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#library"></use></svg><strong id="library-heading">曲库</strong><span id="library-count" class="small-meta"></span><span class="chevron" aria-hidden="true"></span></summary>
+            <summary><span class="record" aria-hidden="true"></span><strong id="library-heading">曲库</strong><span id="library-count" class="small-meta"></span><span class="chevron" aria-hidden="true"></span></summary>
             <p id="library-note" class="muted"></p>
             <div id="catalog-tracks" class="track-list"></div>
             <div id="desktop-library" hidden>
@@ -112,7 +134,6 @@
     </section>
 
     <section id="settings-page" aria-labelledby="settings-heading" hidden>
-      <div class="page-head"><h1 id="settings-heading">连接设置</h1></div>
       <div id="bilibili-pane" class="settings-grid">
         <div class="settings-right">
           <section class="panel"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#live"></use></svg>我的直播间</h2></div>

@@ -2,7 +2,10 @@ import { createApi, idempotentPost } from './api.js';
 import { LocalOutput } from './player.js';
 import { Catalog } from './catalog.js';
 import { ConnectionPanel } from './connections.js';
-import { allowedDesktopReports, byline, element, officialHref, playbackLabel, providerLabel, statusLabel, waitingRows } from './view.js';
+import {
+  allowedDesktopReports, byline, element, officialHref, playbackLabel, providerLabel,
+  reactToRequests, sleeve, statusLabel, waitingRows,
+} from './view.js';
 
 const id = (name) => document.getElementById(name);
 const all = (selector) => [...document.querySelectorAll(selector)];
@@ -33,8 +36,12 @@ function notify(message, error = false) {
   clearTimeout(feedbackTimer);
   box.textContent = message;
   box.classList.toggle('error', error);
+  document.body.classList.toggle('has-error', error);
   box.hidden = false;
-  feedbackTimer = setTimeout(() => { box.hidden = true; }, error ? 7500 : 3600);
+  feedbackTimer = setTimeout(() => {
+    box.hidden = true;
+    document.body.classList.remove('has-error');
+  }, error ? 7500 : 3600);
 }
 
 async function action(button, task, success) {
@@ -90,6 +97,8 @@ function renderRoute() {
   }
   id('settings-page').hidden = !settings;
   id('console-page').hidden = settings;
+  id('settings-heading').hidden = !settings;
+  id('console-heading').hidden = settings;
   const title = music ? '音乐平台' : 'B 站直播间';
   id('settings-heading').textContent = title;
   if (settings) {
@@ -105,6 +114,7 @@ renderRoute();
 
 function renderService(error) {
   online = !error;
+  document.body.classList.toggle('offline', !online);
   const badge = id('service-status');
   badge.classList.toggle('online', online);
   badge.classList.toggle('offline', !online);
@@ -142,10 +152,12 @@ async function refresh() {
 
 function renderState() {
   const now = state.playing;
+  const next = waitingRows(state)[0];
   id('playing-label').textContent = playbackLabel(now, state.desktopTarget);
   id('playing-title').textContent = now?.title || now?.query || '等待播放';
   id('playing-artist').textContent = now ? byline(now.artist, platform(now.provider), now.requestedBy && now.requestedBy + ' 点歌', '#' + now.seq)
-    : waitingRows(state).length ? '队首准备就绪后开始派歌。' : '点一首歌，或等待观众发来点歌弹幕。';
+    : next ? '下一首　' + byline(next.title || next.query, next.artist) : '点一首歌，或等待观众发来点歌弹幕';
+  reactToRequests(state);
   id('pause-reason').hidden = !state.paused;
   id('pause-reason').textContent = state.paused ? state.pauseReason || '派歌已暂停。' : '';
   id('dispatch-toggle').querySelector('use').setAttribute('href', state.paused ? '/assets/icons.svg#play' : '/assets/icons.svg#pause');
@@ -180,12 +192,18 @@ function renderAudio() {
   const button = id('enable-audio');
   const showLocal = !state || output.enabled || state.music.localTracks.length > 0 || state.queue.some(row=>row.provider==='local');
   button.hidden = !showLocal;
-  id('audio-note').hidden = !showLocal;
   disable(button, !online || output.enabled || output.activating);
   id('audio-caption').textContent = output.enabled ? '本机播放已启用' : output.activating ? '正在启用…' : '启用本机播放';
-  id('audio-note').textContent = output.status || '本地曲目从启用播放的标签页输出。';
+  id('audio-note').textContent = output.status || '启用后，本地歌曲将在此标签页播放';
   const current = output.active;
+  const now = state?.playing;
+  const target = state?.desktopTarget;
+  const playing = online && now?.status === 'playing'
+    && (!target || target.attemptId !== now.attemptId || target.state === 'playing')
+    && (!current || current.attemptId !== now.attemptId || (current.started && !current.done && !audio.paused));
+  document.body.classList.toggle('is-playing', playing);
   const showTime = output.enabled && current && !current.done && state?.playing?.attemptId === current.attemptId && Number.isFinite(audio.duration) && audio.duration > 0;
+  id('audio-note').hidden = !showLocal || Boolean(showTime);
   id('progress').hidden = !showTime;
   if (showTime) {
     id('song-progress').max = audio.duration;
@@ -229,19 +247,31 @@ function fillQuery(query) {
   id('query').focus();
 }
 
-function queueButton(label, handler, className = 'plain-button') {
+function queueButton(label, handler, className = 'plain-button', icon) {
   const button = element('button', className, label);
   button.type = 'button';
+  if (icon) {
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'icon');
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS(svg.namespaceURI, 'use');
+    use.setAttribute('href', '/assets/icons.svg#' + icon);
+    svg.append(use);
+    button.replaceChildren(svg);
+  }
   button.addEventListener('click', () => handler(button));
   return button;
 }
 
 function queueItem(row,index,rows) {
   const item = element('article','queue-item');
+  item.dataset.seq = row.seq;
   item.setAttribute('aria-label', '排号 ' + row.seq);
-  const info = element('div');
+  const info = element('div','row-info');
   info.append(element('strong','row-title',row.title || row.query || '曲名待查'));
-  info.append(element('p','row-meta',byline(row.artist, row.track?.version, platform(row.provider), row.requestedBy && row.requestedBy + ' 点歌', '单号 #'+row.seq)));
+  info.append(element('p','row-meta',byline(row.artist, row.track?.version, platform(row.provider), row.requestedBy && row.requestedBy + ' 点歌', queueView === 'queue' && '#'+row.seq)));
   if (row.reason) info.append(element('p','row-reason',row.reason));
   const actions = element('div','row-actions');
   const tone = row.status === 'choice' ? 'caution' : row.status === 'failed' ? 'danger' : ['done','ready','playing'].includes(row.status) ? 'good' : '';
@@ -249,13 +279,13 @@ function queueItem(row,index,rows) {
   const base = '/queue/' + encodeURIComponent(row.seq);
   if (['received','resolving','choice','ready'].includes(row.status)) {
     for (const [direction,label,neighbor] of [['up','上移',rows[index-1]],['down','下移',rows[index+1]],['top','置顶',index>0 ? rows[0] : null]]) {
-      const btn=queueButton(label,b=>action(b,()=>submit(base+'/move',{direction,expectedNeighborSeq:neighbor.seq}),'已调整待播顺序'));
+      const btn=queueButton(label,b=>action(b,()=>submit(base+'/move',{direction,expectedNeighborSeq:neighbor.seq}),'已调整待播顺序'), 'plain-button', direction);
       btn.disabled=!neighbor;
       actions.append(btn);
     }
-    actions.append(queueButton('取消', (btn) => action(btn, () => api(base + '/cancel', {}), '已取消 #' + row.seq)));
+    actions.append(queueButton('取消', (btn) => action(btn, () => api(base + '/cancel', {}), '已取消 #' + row.seq), 'plain-button cancel', 'cancel'));
   }
-  item.append(element('span','seq',queueView==='queue' ? String(index+1).padStart(2,'0') : '#'+row.seq), info, actions);
+  item.append(element('span','seq',queueView==='queue' ? String(index+1).padStart(2,'0') : '#'+row.seq), sleeve(row.title || row.query), info, actions);
   if (row.status === 'choice' || (row.status === 'received' && row.reason)) {
     const choices = element('div','candidate-list');
     const candidates = row.candidates || [];
@@ -276,6 +306,35 @@ function queueItem(row,index,rows) {
   return item;
 }
 
+function replaceRows(content, rows) {
+  const sameView = content.dataset.view === queueView;
+  const animate = sameView && !document.hidden && !id('console-page').hidden
+    && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const positions = new Map();
+  const focus = document.activeElement;
+  const focusSeq = focus.closest('.queue-item')?.dataset.seq;
+  if (animate) {
+    for (const old of content.querySelectorAll('.queue-item')) positions.set(old.dataset.seq, old.offsetTop);
+  }
+  const items = rows.map(queueItem);
+  content.replaceChildren(...items);
+  content.dataset.view = queueView;
+  if (sameView && focusSeq && focus.matches('.plain-button')) {
+    const row = items.find(item => item.dataset.seq === focusSeq);
+    const buttons = [...(row?.querySelectorAll('.plain-button:enabled') || [])];
+    (buttons.find(b => b.title === focus.title) || buttons[0])?.focus({ preventScroll: true });
+  }
+  if (!animate) return;
+  for (const item of items) {
+    const top = positions.get(item.dataset.seq);
+    const dy = top === undefined ? 10 : top - item.offsetTop;
+    if (dy) item.animate([
+      { transform: 'translateY(' + dy + 'px)', opacity: top === undefined ? 0 : 1 },
+      { transform: 'translateY(0)', opacity: 1 },
+    ], { duration: 300, easing: 'cubic-bezier(.2,.8,.25,1)' });
+  }
+}
+
 function renderQueue() {
   const pending = waitingRows(state);
   const recent = state.recent || [];
@@ -287,9 +346,10 @@ function renderQueue() {
   const rows = isQueue ? pending : recent;
   if (!changed('queue', [queueView, rows])) return;
   const content = id('queue-content');
-  if (rows.length) { content.replaceChildren(...rows.map(queueItem)); return; }
+  if (rows.length) { replaceRows(content, rows); return; }
+  content.dataset.view = queueView;
   const empty = element('div','empty');
-  empty.append(element('strong','',isQueue ? '还没有待播歌曲' : '暂无近期记录'),
+  empty.append(element('span', 'record'), element('strong','',isQueue ? '还没有待播歌曲' : '暂无近期记录'),
     element('p','',isQueue ? '连接直播间后，发送「点歌 歌名 歌手」即可排队，歌手可省略。' : '播完、跳过、取消和失败的歌曲会显示在这里。'));
   content.replaceChildren(empty);
 }

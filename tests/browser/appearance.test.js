@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium } from 'playwright';
+import { createSongBox } from '../../src/app.js';
+
+test('日夜切换保留输入，表情跟随新单、播放确认和断线，减弱动态时保留状态', { timeout: 30000 }, async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'songbox-appearance-'));
+  const app = await createSongBox({ dataDir: dir, profile: 'test', desktopProviders: [] });
+  let browser;
+  t.after(async () => {
+    await browser?.close();
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const origin = 'http://127.0.0.1:' + await app.listen(0);
+  browser = await chromium.launch({ channel: process.env.BILISONGBOX_CHROME_CHANNEL || undefined });
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(origin + '/console');
+  await page.locator('#service-status.online').waitFor();
+  await page.locator('#query').fill('星轨');
+  await page.getByRole('button', { name: '夜间模式' }).click();
+  assert.equal(await page.locator('#query').inputValue(), '星轨');
+  await page.reload();
+  await page.locator('#service-status.online').waitFor();
+  assert.equal(await page.locator('#theme-toggle').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'night');
+  await page.evaluate(async () => {
+    for (const name of ['seaside-day', 'seaside-night', 'companion', 'sleeves']) {
+      const image = new Image();
+      image.src = '/assets/art/' + name + '.webp';
+      await image.decode();
+    }
+  });
+  const expression = () => page.locator('.companion').evaluate(el => getComputedStyle(el, '::before').backgroundPosition);
+  assert.equal(await expression(), '0% 0%');
+  await page.locator('#query').fill('星轨');
+  await page.locator('#add-song').click();
+  await page.locator('body.has-request').waitFor();
+  assert.equal(await expression(), '0% 100%');
+
+  // A dispatch pause affects the next song. Only a player pause silences the current one.
+  const state = await page.evaluate(() => fetch('/api/v1/state').then(r => r.json()));
+  state.playing = { ...state.queue[0], status: 'playing', attemptId: 'visual-test' };
+  state.desktopTarget = { attemptId: 'visual-test', state: 'playing' };
+  state.paused = true;
+  await page.route('**/api/v1/state', route => route.fulfill({ json: state }));
+  await page.locator('body.is-playing:not(.has-request)').waitFor();
+  assert.equal(await expression(), '100% 0%');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
+  assert.equal(await expression(), '100% 0%');
+  state.desktopTarget.state = 'paused';
+  await page.locator('body:not(.is-playing) #playing-label').filter({ hasText: '客户端已暂停' }).waitFor();
+  assert.equal(await expression(), '0% 0%');
+  for (const width of [320, 375, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 820 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+  await page.route('**/api/v1/state', route => route.fulfill({ status: 503, json: {} }));
+  await page.locator('#service-status.offline').waitFor();
+  assert.equal(await expression(), '100% 100%');
+  assert.deepEqual(errors, []);
+});

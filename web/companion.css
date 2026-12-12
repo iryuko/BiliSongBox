@@ -1,0 +1,24 @@
+.companion { position: relative; aspect-ratio: 1; }
+.companion::before {
+  content: ""; position: absolute; inset: 0; background: url("art/companion.webp") 0% 0% / 200% 200%;
+  filter: drop-shadow(0 5px 6px #2031531c); transform-origin: 50% 93%;
+}
+.is-playing .companion::before { background-position: 100% 0%; }
+.has-request .companion::before { background-position: 0% 100%; }
+:is(.offline,.has-error) .companion::before { background-position: 100% 100%; }
+
+.meter { display: inline-flex; align-items: center; gap: 2px; }
+.meter i { width: 3px; height: 11px; border-radius: 4px; background: currentColor; }
+.meter i:nth-child(2) { height: 19px; }
+.meter i:nth-child(3) { height: 14px; }
+@media (prefers-reduced-motion: no-preference) {
+  .is-playing .companion::before { animation: dance 1.65s ease-in-out infinite; }
+  .has-request .companion::before { animation: pop .54s ease-out; }
+  :is(.offline,.has-error) .companion::before { animation: none; }
+  .is-playing .meter i { animation: level .72s ease-in-out infinite alternate; }
+  .is-playing .meter i:nth-child(2) { animation-delay: -.39s; }
+  .is-playing .meter i:nth-child(3) { animation-delay: -.62s; }
+}
+@keyframes level { from { transform: scaleY(.35); } to { transform: scaleY(1.15); } }
+@keyframes dance { 0%,100% { transform: rotate(-3deg); } 50% { transform: translateY(-4px) rotate(3deg); } }
+@keyframes pop { 0% { transform: scale(.93); } 45% { transform: translateY(-10px) scale(1.04); } }
