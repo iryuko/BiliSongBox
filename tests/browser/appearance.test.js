@@ -29,6 +29,7 @@ test('日夜切换保留输入，表情跟随新单、播放确认和断线，�
   await page.locator('#service-status.online').waitFor();
   assert.equal(await page.locator('#theme-toggle').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'night');
+  await page.locator('.radio-fox').evaluate(image => image.decode());
   await page.evaluate(async () => {
     for (const name of ['seaside-day', 'seaside-night', 'companion', 'sleeves']) {
       const image = new Image();
@@ -57,9 +58,13 @@ test('日夜切换保留输入，表情跟随新单、播放确认和断线，�
   state.desktopTarget.state = 'paused';
   await page.locator('body:not(.is-playing) #playing-label').filter({ hasText: '客户端已暂停' }).waitFor();
   assert.equal(await expression(), '0% 0%');
-  for (const width of [320, 375, 768, 1024, 1440]) {
+  for (const width of [320, 375, 768, 790, 1024, 1440]) {
     await page.setViewportSize({ width, height: 820 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    const frame = await page.locator('.playback').boundingBox();
+    const fox = await page.locator('.radio-fox').boundingBox();
+    assert.ok(fox.x >= frame.x && fox.x + fox.width <= frame.x + frame.width, '狐狸横向被裁切 ' + width);
+    assert.ok(fox.y >= frame.y && fox.y + fox.height <= frame.y + frame.height, '狐狸纵向被裁切 ' + width);
   }
   await page.route('**/api/v1/state', route => route.fulfill({ status: 503, json: {} }));
   await page.locator('#service-status.offline').waitFor();

@@ -169,6 +169,7 @@ h2,.library-panel summary > strong { font-size: 19px; font-weight: 650; line-hei
 .playback::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; border: 1px solid var(--rim); }
 .seascape {
   --fade: linear-gradient(to right,transparent,#000 33%);
+  --earphone: 50%;
   position: absolute; z-index: -1; bottom: 0; right: 0; height: 100%; width: calc(3 * var(--scene-height));
   mask-image: var(--fade);
 }
@@ -181,6 +182,15 @@ h2,.library-panel summary > strong { font-size: 19px; font-weight: 650; line-hei
 }
 .seascape::after { background-image: url("art/seaside-night.webp"); opacity: 0; transition: opacity .6s ease; }
 [data-theme="night"] .seascape::after { opacity: 1; }
+.radio-fox {
+  position: absolute; z-index: 1; right: 13.5%; bottom: calc(.07 * var(--scene-height));
+  width: 38%; height: auto; pointer-events: none; user-select: none;
+  background: radial-gradient(ellipse 47% 5% at 52% 96%,#42203277,transparent);
+  filter: drop-shadow(1px 4px 3px #2c406428); transition: filter .6s ease;
+}
+[data-theme="night"] .radio-fox {
+  filter: brightness(.91) saturate(.91) drop-shadow(0 4px 5px #0e082977) drop-shadow(-1px -1px 2px #ffb7b85c);
+}
 .glint,.seascape .icon { position: absolute; z-index: 1; pointer-events: none; }
 .glint {
   left: 32%; bottom: calc(.23 * var(--scene-height)); width: 15px; height: 15px; background: white; opacity: 0;
@@ -189,9 +199,9 @@ h2,.library-panel summary > strong { font-size: 19px; font-weight: 650; line-hei
 }
 .glint:nth-child(2) { left: 46%; bottom: calc(.29 * var(--scene-height)); animation-delay: -2s; }
 .glint:nth-child(3) { left: 41%; bottom: calc(.15 * var(--scene-height)); animation-delay: -3.4s; }
-.seascape .icon { bottom: calc(.47 * var(--scene-height)); left: 59%; width: 3.6%; height: auto; aspect-ratio: 1; color: var(--blush); opacity: 0; filter: drop-shadow(0 2px 2px #51102e2e); }
-.seascape .icon:nth-of-type(2) { color: #fff; left: 60%; animation-delay: -1.25s; }
-.seascape .icon:nth-of-type(3) { color: #72e1f0; left: 61%; animation-delay: -2.5s; }
+.seascape .icon { bottom: calc(.47 * var(--scene-height)); left: var(--earphone); width: 3.6%; height: auto; aspect-ratio: 1; color: var(--blush); opacity: 0; filter: drop-shadow(0 2px 2px #51102e2e); }
+.seascape .icon:nth-of-type(2) { color: #fff; left: calc(var(--earphone) + 1%); animation-delay: -1.25s; }
+.seascape .icon:nth-of-type(3) { color: #72e1f0; left: calc(var(--earphone) + 2%); animation-delay: -2.5s; }
 .is-playing .seascape .icon { animation-name: float-note; animation-duration: 3.75s; animation-iteration-count: infinite; }
 .player-copy { width: 52%; min-width: 368px; overflow-wrap: anywhere; z-index: 1; }
 .playback-label { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 650; color: var(--accent); }
@@ -374,8 +384,8 @@ summary:hover .record::before { transform: translateX(4px) rotate(50deg); }
 @keyframes float-note {
   0% { transform: translate(0,0) rotate(18deg) scale(.6); opacity: 0; }
   25%,62% { opacity: 1; }
-  45% { transform: translate(-75%,-125%) rotate(-14deg); }
-  100% { transform: translate(-135%,-320%) rotate(12deg) scale(.8); opacity: 0; }
+  45% { transform: translate(-58%,-125%) rotate(-14deg); }
+  100% { transform: translate(-32%,-320%) rotate(12deg) scale(.8); opacity: 0; }
 }
 @keyframes appear { from { opacity: 0; transform: translateY(5px); } }
 #console-page,#music-pane,#bilibili-pane { animation: appear .28s ease; }
@@ -395,7 +405,8 @@ summary:hover .record::before { transform: translateX(4px) rotate(50deg); }
   .workbench,.settings-grid { grid-template-columns: minmax(0,1fr); }
   .queue-panel { min-height: 0; }
   .playback { --scene-height: 240px; }
-  .seascape { right: calc(48cqi - 398px); --fade: linear-gradient(to right,transparent 34%,#000 61%); }
+  .seascape { right: calc(48cqi - 398px); --fade: linear-gradient(to right,transparent 34%,#000 55%); }
+  .radio-fox { right: max(13.5%,400px - 48cqi); width: min(38%,100cqi - 326px); }
   .player-copy { min-width: 320px; }
   .playback-controls .button { padding-inline: 10px; gap: 5px; }
 }
@@ -435,13 +446,18 @@ summary:hover .record::before { transform: translateX(4px) rotate(50deg); }
   .playback { --scene-height: clamp(142px,40cqi,192px); padding: 20px 17px 16px; border-radius: 20px; }
   .playback::before {
     content: ""; position: absolute; inset: 0 0 auto; height: var(--scene-height);
-    background: linear-gradient(to right,var(--sky-end) 36%,transparent 73%);
+    background: linear-gradient(to right,var(--sky-end) 39%,transparent 62%);
     mask-image: linear-gradient(transparent 15%,#000 50%,#000 84%,transparent);
   }
   .seascape {
-    top: 0; bottom: auto; height: var(--scene-height); right: calc(33cqi - .92 * var(--scene-height));
-    mask-image: linear-gradient(to right,transparent 24%,#000 58%),linear-gradient(#000 76%,transparent);
+    --earphone: 60%;
+    top: 0; bottom: auto; height: var(--scene-height); right: min(0px,33cqi - .92 * var(--scene-height));
+    mask-image: linear-gradient(to right,transparent 24%,#000 58%),linear-gradient(#000 85%,transparent);
     mask-composite: intersect;
+  }
+  .radio-fox {
+    --fox-right: max(6%,.96 * var(--scene-height) - 33cqi);
+    right: var(--fox-right); width: calc(41% - var(--fox-right)); bottom: calc(.1 * var(--scene-height));
   }
   .player-copy { width: 100%; min-width: 0; }
   .playback-label { font-size: 12px; }
