@@ -52,7 +52,11 @@
       <section class="playback" aria-labelledby="playing-title">
         <div class="seascape" aria-hidden="true">
           <i class="glint"></i><i class="glint"></i><i class="glint"></i>
-          <img class="radio-fox" src="/assets/art/fox.webp" width="1200" height="828" alt="" draggable="false">
+          <div class="fox-stage">
+            <img class="radio-fox" data-pose="idle" src="/assets/art/fox.webp" width="560" height="450" alt="" draggable="false">
+            <svg class="fox-beat" viewBox="0 0 42 36"><path d="M4 18 8 4m9 19L29 7m-4 24 13-4"/></svg>
+            <svg class="fox-heart" viewBox="0 0 36 32"><path d="M18 30C12 25 2 19 2 11 2 1 12-1 18 7 24-1 34 1 34 11 34 19 24 25 18 30Z"/></svg>
+          </div>
           <svg class="icon"><use href="/assets/icons.svg#note"></use></svg>
           <svg class="icon"><use href="/assets/icons.svg#music"></use></svg>
           <svg class="icon"><use href="/assets/icons.svg#note"></use></svg>

@@ -1,5 +1,6 @@
 import { createApi, idempotentPost } from './api.js';
 import { LocalOutput } from './player.js';
+import { createFox } from './fox.js';
 import { Catalog } from './catalog.js';
 import { ConnectionPanel } from './connections.js';
 import {
@@ -12,6 +13,7 @@ const all = (selector) => [...document.querySelectorAll(selector)];
 const api = createApi();
 const submit = idempotentPost(api);
 const audio = id('local-audio');
+const renderFox = createFox(document.querySelector('.radio-fox'));
 const signatures = new Map();
 let state = null;
 let online = false;
@@ -157,7 +159,7 @@ function renderState() {
   id('playing-title').textContent = now?.title || now?.query || '等待播放';
   id('playing-artist').textContent = now ? byline(now.artist, platform(now.provider), now.requestedBy && now.requestedBy + ' 点歌', '#' + now.seq)
     : next ? '下一首　' + byline(next.title || next.query, next.artist) : '点一首歌，或等待观众发来点歌弹幕';
-  reactToRequests(state);
+  const received = reactToRequests(state);
   id('pause-reason').hidden = !state.paused;
   id('pause-reason').textContent = state.paused ? state.pauseReason || '派歌已暂停。' : '';
   id('dispatch-toggle').querySelector('use').setAttribute('href', state.paused ? '/assets/icons.svg#play' : '/assets/icons.svg#pause');
@@ -169,7 +171,7 @@ function renderState() {
   connections.render(state);
   renderQueue();
   renderDesktop();
-  renderAudio();
+  renderAudio({ received });
   renderButtons();
   catalog.show(providers(), state.settings.defaultProvider, state.music.localTracks);
 }
@@ -188,7 +190,7 @@ function clockTime(seconds) {
   return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
 }
 
-function renderAudio() {
+function renderAudio({ received } = {}) {
   const button = id('enable-audio');
   const showLocal = !state || output.enabled || state.music.localTracks.length > 0 || state.queue.some(row=>row.provider==='local');
   button.hidden = !showLocal;
@@ -203,6 +205,12 @@ function renderAudio() {
     && (!current || current.attemptId !== now.attemptId || (current.started && !current.done && !audio.paused));
   document.body.classList.toggle('is-playing', playing);
   const showTime = output.enabled && current && !current.done && state?.playing?.attemptId === current.attemptId && Number.isFinite(audio.duration) && audio.duration > 0;
+  renderFox({
+    state: online ? state : null, playing, received,
+    ended: audio.ended && current?.attemptId === now?.attemptId,
+    positionMs: showTime ? audio.currentTime * 1000 : undefined,
+    durationMs: showTime ? audio.duration * 1000 : undefined,
+  });
   id('audio-note').hidden = !showLocal || Boolean(showTime);
   id('progress').hidden = !showTime;
   if (showTime) {

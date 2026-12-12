@@ -169,7 +169,7 @@ h2,.library-panel summary > strong { font-size: 19px; font-weight: 650; line-hei
 .playback::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; border: 1px solid var(--rim); }
 .seascape {
   --fade: linear-gradient(to right,transparent,#000 33%);
-  --earphone: 50%;
+  --earphone: 51%;
   position: absolute; z-index: -1; bottom: 0; right: 0; height: 100%; width: calc(3 * var(--scene-height));
   mask-image: var(--fade);
 }
@@ -182,14 +182,35 @@ h2,.library-panel summary > strong { font-size: 19px; font-weight: 650; line-hei
 }
 .seascape::after { background-image: url("art/seaside-night.webp"); opacity: 0; transition: opacity .6s ease; }
 [data-theme="night"] .seascape::after { opacity: 1; }
-.radio-fox {
-  position: absolute; z-index: 1; right: 13.5%; bottom: calc(.07 * var(--scene-height));
-  width: 38%; height: auto; pointer-events: none; user-select: none;
-  background: radial-gradient(ellipse 47% 5% at 52% 96%,#42203277,transparent);
+.fox-stage {
+  position: absolute; z-index: 1; right: 15%; bottom: calc(.07 * var(--scene-height));
+  width: 33%; aspect-ratio: 56/45; pointer-events: none; user-select: none;
+  background: radial-gradient(ellipse 46% 5% at 50% 97%,#42203277,transparent);
   filter: drop-shadow(1px 4px 3px #2c406428); transition: filter .6s ease;
 }
-[data-theme="night"] .radio-fox {
+[data-theme="night"] .fox-stage {
   filter: brightness(.91) saturate(.91) drop-shadow(0 4px 5px #0e082977) drop-shadow(-1px -1px 2px #ffb7b85c);
+}
+.radio-fox { display: block; width: 100%; height: auto; }
+.fox-beat,.fox-heart { position: absolute; opacity: 0; width: 11%; }
+.fox-beat { top: 21%; right: 1%; fill: none; stroke: #ff9bb4; stroke-linecap: round; stroke-width: 5; filter: drop-shadow(0 1px 1px white); }
+.fox-heart { left: 31%; bottom: 24%; fill: #ff817a; stroke: #fff5ed; stroke-width: 2; }
+@media (prefers-reduced-motion: no-preference) {
+  .radio-fox[data-pose="request"] { animation: collect .38s ease-out; }
+  .is-playing .radio-fox[data-pose="listen"] ~ .fox-beat { animation: accent 2.8s ease-out infinite; }
+  .is-playing .radio-fox[data-pose="sing"] ~ .fox-beat { animation: accent 1.4s ease-out infinite; }
+  .radio-fox[data-pose="thanks"] ~ .fox-heart { animation: send-heart 1.9s ease-out forwards; }
+}
+@keyframes collect { from { translate: 0 5%; } 45% { translate: 0 -3%; } to { translate: 0 0; } }
+@keyframes accent {
+  0%,20%,40%,100% { opacity: 0; transform: scale(.6); }
+  7%,27% { opacity: 1; transform: scale(1); }
+}
+@keyframes send-heart {
+  from { transform: scale(.5); }
+  20%,65% { opacity: 1; }
+  50% { transform: translate(-280%,-215%) rotate(-9deg); }
+  to { transform: translate(-320%,-510%) rotate(8deg) scale(.8); opacity: 0; }
 }
 .glint,.seascape .icon { position: absolute; z-index: 1; pointer-events: none; }
 .glint {
@@ -406,7 +427,7 @@ summary:hover .record::before { transform: translateX(4px) rotate(50deg); }
   .queue-panel { min-height: 0; }
   .playback { --scene-height: 240px; }
   .seascape { right: calc(48cqi - 398px); --fade: linear-gradient(to right,transparent 34%,#000 55%); }
-  .radio-fox { right: max(13.5%,400px - 48cqi); width: min(38%,100cqi - 326px); }
+  .fox-stage { right: max(15%,400px - 48cqi); width: min(33%,100cqi - 326px); }
   .player-copy { min-width: 320px; }
   .playback-controls .button { padding-inline: 10px; gap: 5px; }
 }
@@ -455,9 +476,9 @@ summary:hover .record::before { transform: translateX(4px) rotate(50deg); }
     mask-image: linear-gradient(to right,transparent 24%,#000 58%),linear-gradient(#000 85%,transparent);
     mask-composite: intersect;
   }
-  .radio-fox {
-    --fox-right: max(6%,.96 * var(--scene-height) - 33cqi);
-    right: var(--fox-right); width: calc(41% - var(--fox-right)); bottom: calc(.1 * var(--scene-height));
+  .fox-stage {
+    --fox-right: max(8%,.96 * var(--scene-height) - 33cqi);
+    right: var(--fox-right); width: calc(39% - var(--fox-right)); bottom: calc(.1 * var(--scene-height));
   }
   .player-copy { width: 100%; min-width: 0; }
   .playback-label { font-size: 12px; }

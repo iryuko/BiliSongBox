@@ -17,12 +17,14 @@ export function reactToRequests({ queue, playing, recent = [] }) {
   let latest = playing?.seq || 0;
   for (const row of queue) latest = Math.max(latest, row.seq);
   for (const row of recent) latest = Math.max(latest, row.seq);
-  if (lastSequence !== null && latest > lastSequence) {
+  const received = lastSequence !== null && latest > lastSequence;
+  if (received) {
     clearTimeout(reactionTimer);
     document.body.classList.add('has-request');
     reactionTimer = setTimeout(() => document.body.classList.remove('has-request'), 2000);
   }
   lastSequence = Math.max(lastSequence ?? 0, latest);
+  return received ? latest : null;
 }
 
 export function playbackLabel(row, target) {

@@ -30,8 +30,11 @@ test('日夜切换保留输入，表情跟随新单、播放确认和断线，�
   assert.equal(await page.locator('#theme-toggle').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'night');
   await page.locator('.radio-fox').evaluate(image => image.decode());
+  const fox = page.locator('.radio-fox');
+  assert.equal(await fox.getAttribute('data-pose'), 'idle');
   await page.evaluate(async () => {
-    for (const name of ['seaside-day', 'seaside-night', 'companion', 'sleeves']) {
+    for (const name of ['seaside-day', 'seaside-night', 'companion', 'sleeves',
+      'fox-request', 'fox-cue', 'fox-listen', 'fox-sing', 'fox-thanks']) {
       const image = new Image();
       image.src = '/assets/art/' + name + '.webp';
       await image.decode();
@@ -43,6 +46,7 @@ test('日夜切换保留输入，表情跟随新单、播放确认和断线，�
   await page.locator('#add-song').click();
   await page.locator('body.has-request').waitFor();
   assert.equal(await expression(), '0% 100%');
+  assert.equal(await fox.getAttribute('data-pose'), 'request');
 
   // A dispatch pause affects the next song. Only a player pause silences the current one.
   const state = await page.evaluate(() => fetch('/api/v1/state').then(r => r.json()));
@@ -52,22 +56,25 @@ test('日夜切换保留输入，表情跟随新单、播放确认和断线，�
   await page.route('**/api/v1/state', route => route.fulfill({ json: state }));
   await page.locator('body.is-playing:not(.has-request)').waitFor();
   assert.equal(await expression(), '100% 0%');
+  assert.equal(await fox.getAttribute('data-pose'), 'listen');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
   assert.equal(await expression(), '100% 0%');
   state.desktopTarget.state = 'paused';
   await page.locator('body:not(.is-playing) #playing-label').filter({ hasText: '客户端已暂停' }).waitFor();
   assert.equal(await expression(), '0% 0%');
+  assert.equal(await fox.getAttribute('data-pose'), 'cue');
   for (const width of [320, 375, 768, 790, 1024, 1440]) {
     await page.setViewportSize({ width, height: 820 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     const frame = await page.locator('.playback').boundingBox();
-    const fox = await page.locator('.radio-fox').boundingBox();
-    assert.ok(fox.x >= frame.x && fox.x + fox.width <= frame.x + frame.width, '狐狸横向被裁切 ' + width);
-    assert.ok(fox.y >= frame.y && fox.y + fox.height <= frame.y + frame.height, '狐狸纵向被裁切 ' + width);
+    const bounds = await fox.boundingBox();
+    assert.ok(bounds.x >= frame.x && bounds.x + bounds.width <= frame.x + frame.width, '狐狸横向被裁切 ' + width);
+    assert.ok(bounds.y >= frame.y && bounds.y + bounds.height <= frame.y + frame.height, '狐狸纵向被裁切 ' + width);
   }
   await page.route('**/api/v1/state', route => route.fulfill({ status: 503, json: {} }));
   await page.locator('#service-status.offline').waitFor();
   assert.equal(await expression(), '100% 100%');
+  assert.equal(await fox.getAttribute('data-pose'), 'idle');
   assert.deepEqual(errors, []);
 });
