@@ -63,6 +63,19 @@ export class ConnectionPanel {
     const qr=id('netease-qr');
     const qrImage=id('netease-qr-image');
     let challengeGeneration=0;
+    let savingCredentials=false;
+    function showCredentialError(message) {
+      id('netease-key-details').open=true;
+      loginError.textContent=message;
+      loginError.hidden=false;
+    }
+    function checkSavedCredentials() {
+      if (!savingCredentials && !id('netease-private-key').value.trim() &&
+          id('netease-app-id').value.trim() === (stateOf().music.providers.find(p=>p.id==='netease')?.credentialAppId || '')) return;
+      const message=savingCredentials?'正在保存网易云凭据，请等保存完成。':'请先点「保存网易云凭据」，等提示已保存后再授权和查歌。';
+      showCredentialError(message);
+      throw new Error(message);
+    }
     function clearChallenge() {
       challengeGeneration++;
       authLink.hidden=true;
@@ -71,12 +84,25 @@ export class ConnectionPanel {
       qrImage.removeAttribute('src');
     }
     onForm('netease-key-form',async()=>{
-      const result=await api('/connections/netease/credentials',{
-        appId:id('netease-app-id').value.trim(),privateKey:id('netease-private-key').value.trim(),
-      },19000);
+      savingCredentials=true;
       loginError.hidden=true;
       clearChallenge();
-      return result;
+      const save=id('save-netease-key');
+      save.textContent='正在保存网易云凭据…';
+      try {
+        const result=await api('/connections/netease/credentials',{
+          appId:id('netease-app-id').value.trim(),privateKey:id('netease-private-key').value.trim(),
+        },19000);
+        loginError.hidden=true;
+        return result;
+      } catch(err) {
+        const message=err.name==='TimeoutError'?'保存网易云凭据超时。请刷新页面确认是否已保存。':err.message;
+        showCredentialError(message);
+        throw new Error(message);
+      } finally {
+        save.textContent='保存网易云凭据';
+        savingCredentials=false;
+      }
     },result=>result.detail);
     for (const key of ['netease','qqmusic']) {
       onForm(key+'-form',async()=>{
@@ -90,11 +116,13 @@ export class ConnectionPanel {
     }
     onForm('test-music-form',async()=>{
       const key=id('test-provider').value;
+      if (key==='netease') checkSavedCredentials();
       const result=await api('/connections/'+key+'/test',{query:id('test-query').value.trim()},16000);
       if (key==='netease' && result.catalog?.authorized===true) clearChallenge();
       return result;
     },res=>res.catalog.detail);
     id('netease-login').addEventListener('click', e=>action(e.currentTarget,async()=>{
+      checkSavedCredentials();
       clearChallenge();
       const generation=challengeGeneration;
       loginError.hidden=true;
@@ -102,11 +130,7 @@ export class ConnectionPanel {
       try {
         res=await api('/connections/netease/login',{},18500);
       } catch (err) {
-        if (generation===challengeGeneration && err.status===422) {
-          id('netease-key-details').open=true;
-          loginError.textContent=err.message;
-          loginError.hidden=false;
-        }
+        if (generation===challengeGeneration && err.status===422) showCredentialError(err.message);
         throw err;
       }
       if (generation!==challengeGeneration) return {detail:'授权设置已改变，请重新获取二维码'};
@@ -203,7 +227,7 @@ export class ConnectionPanel {
     }
     const test=s.music.providers.find(p=>p.id===id('test-provider').value)?.test;
     writeResult(id('music-test-result'),test ? '「'+test.query+'」 '+(test.catalog.detail || '')+
-      (test.catalog.searchVerified?' · 在线结果 '+test.catalog.count+' 首，其中精确匹配 '+test.catalog.matched+' 首。':'')+
-      (test.desktop?.detail?' '+test.desktop.detail:'') : '检测使用已保存的连接，不会播放歌曲。');
+      (test.desktop?.detail?'。'+test.desktop.detail:'')+'。本次检测不会播放歌曲。请到点歌台查看队首状态。'
+      : '检测使用已保存的连接，不会播放歌曲。');
   }
 }

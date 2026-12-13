@@ -54,6 +54,14 @@ test('首页可连接直播间、保存音乐平台并测试，主播调整待�
   const key=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'}).toString();
   await page.locator('#netease-app-id').fill('browser-test');
   await page.locator('#netease-private-key').fill(key);
+  let premature=false;
+  const beforeSave=req=>{if(req.url().endsWith('/connections/netease/test'))premature=true;};
+  page.on('request',beforeSave);
+  await page.getByRole('button',{name:'测试查歌与客户端'}).click();
+  await page.waitForFunction(()=>!document.querySelector('#test-music-form button').disabled);
+  page.off('request',beforeSave);
+  assert.equal(premature,false,'未保存的新密钥不能误用旧配置查歌');
+  assert.match(await page.locator('#netease-login-error').innerText(),/保存网易云凭据/);
   const ncm=page.waitForResponse(r=>r.url().endsWith('/netease/credentials'));
   await page.getByRole('button',{name:'保存网易云凭据'}).click();
   assert.equal((await ncm).status(),200);
@@ -84,6 +92,8 @@ test('首页可连接直播间、保存音乐平台并测试，主播调整待�
   const checked=page.waitForResponse(r=>r.url().endsWith('/connections/qqmusic/test'));
   await page.getByRole('button',{name:'测试查歌与客户端'}).click();
   assert.equal((await (await checked).json()).catalog.status,'not_configured');
+  await page.locator('#music-test-result').filter({hasText:'尚未连接在线目录'}).waitFor({timeout:4000});
+  assert.match(await page.locator('#music-test-result').innerText(),/不会播放/);
   await page.locator('#qq-key').fill('test-key-for-form-only');
   const saved=page.waitForResponse(r=>r.url().endsWith('/connections/qqmusic'));
   await page.locator('#save-qqmusic').click();

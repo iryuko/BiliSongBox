@@ -83,6 +83,7 @@
             <strong id="desktop-title"></strong>
             <p class="muted" id="desktop-detail"></p>
             <div class="button-row wrap">
+              <a class="button primary" id="desktop-netease" hidden>唤起网易云播放</a>
               <a class="button outline" id="desktop-open" target="_blank" rel="noopener noreferrer">打开官方歌曲 <span aria-hidden="true">↗</span></a>
               <button class="button primary" data-desktop-state="playing" type="button">已开始</button>
               <button class="button outline" data-desktop-state="paused" type="button">已在客户端暂停</button>
@@ -96,6 +97,7 @@
               <button type="button" id="tab-queue" aria-pressed="true">待播队列 <span id="queue-count">0</span></button>
               <button type="button" id="tab-recent" aria-pressed="false">最近记录 <span id="recent-count">0</span></button>
             </div>
+            <p id="browser-receipt" class="field-note" aria-live="polite" hidden></p>
             <div id="queue-content" class="queue-content"><p class="muted">正在读取队列…</p></div>
           </section>
         </div>
@@ -191,7 +193,7 @@
               <form id="netease-key-form" class="form-stack">
                 <label for="netease-app-id">网易云 App ID</label><input id="netease-app-id" maxlength="128" autocomplete="off" required>
                 <label for="netease-private-key">网易云 Private Key</label><textarea id="netease-private-key" rows="2" maxlength="16000" autocomplete="off" spellcheck="false" placeholder="粘贴与此 App ID 配套的私钥" required></textarea>
-                <button class="button outline" type="submit">保存网易云凭据</button>
+                <button id="save-netease-key" class="button outline" type="submit">保存网易云凭据</button>
               </form><p class="connection-result" id="netease-key-state" aria-live="polite"></p>
             </details>
             <form id="netease-form" class="form-stack">

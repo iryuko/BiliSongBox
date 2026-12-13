@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { execFile } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createDesktopProviders } from '../src/music/desktop.js';
@@ -184,6 +185,59 @@ test('探测读取注册或媒体会话，开关已启用而目标机未就绪�
   assert.deepEqual([present.nativeDispatch,present.nativeObservation],[true,true]);
 });
 
+test('Windows 辅助程序不可用时仍按系统登记的网易云程序点播一次，不冒充实播',async t=>{
+  const exe='C:\\Program Files\\NetEase\\CloudMusic\\cloudmusic.exe';
+  let handler='"'+exe+'" --webcmd="%1"';
+  const launched=[], probes=[];
+  const [p]=providers(t,{platform:'win32',env:{BILISONGBOX_NETEASE_HANDOFF:'1',BILISONGBOX_WINDOWS_MEDIA:'1'},
+    windowsCall:async(action)=>{probes.push(action);throw new Error('no worker');},
+    runFile:async(file,args,options)=>{
+      assert.equal(file,'C:\\Windows\\System32\\reg.exe');
+      assert.deepEqual(args,['query','HKCR\\orpheus\\shell\\open\\command','/ve']);
+      assert.equal(options.shell,false);
+      return {stdout:'\r\nHKEY_CLASSES_ROOT\\orpheus\\shell\\open\\command\r\n    (默认)    REG_SZ    '+handler+'\r\n'};
+    },
+    statFile:async file=>({isFile:()=>file===exe}),
+    spawnClient:(file,args,opts)=>{
+      launched.push({file,args,opts});
+      const child=new EventEmitter();
+      child.unref=()=>{};
+      queueMicrotask(()=>child.emit('spawn'));
+      return child;
+    }});
+  const status=await p.probe();
+  assert.equal(status.nativeDispatch,true);
+  assert.equal(status.nativeObservation,false);
+  assert.equal(launched.length,0);
+  const track=await p.addTrack(wy);
+  await p.play(track,{attemptId:'fallback'});
+  await p.play(track,{attemptId:'fallback'});
+  assert.equal(launched.length,1);
+  assert.deepEqual(probes,['capabilities']);
+  const [{file,args,opts}]=launched;
+  assert.equal(file,exe);
+  assert.equal(opts.shell,false);
+  assert.equal(args.length,1);
+  assert.ok(args[0].startsWith('--webcmd=orpheus://'));
+  assert.deepEqual(JSON.parse(Buffer.from(args[0].split('://')[1],'base64')),
+    {type:'song',id:1403356922,cmd:'play',channel:'webset'});
+  assert.equal((await p.snapshot()).state,'awaiting_operator');
+  for (handler of ['"'+exe+'" --extra "%1"', '"'+exe+'" "%1" & other', '"D:\\other.exe" "%1"', '"'+exe+'" --webcmd="%1']) {
+    assert.equal((await p.probe()).nativeDispatch,false);
+  }
+});
+
+test('Windows 网易云派发失败时保留手动播放提示，空媒体会话不能覆盖失败原因',async t=>{
+  const [p]=providers(t,{platform:'win32',env:{BILISONGBOX_NETEASE_HANDOFF:'1',BILISONGBOX_WINDOWS_MEDIA:'1'},
+    windowsCall:async (action)=>action==='neteasePlay'?{accepted:false}:null});
+  const track=await p.addTrack(wy);
+  await p.play(track,{attemptId:'not-opened'});
+  await p.snapshot();
+  assert.equal(p.pending().state,'awaiting_operator');
+  assert.match(p.pending().detail,/未确认此次派发|未能.*播放/);
+  assert.equal(p.pending().manual,true);
+});
+
 test('Windows 网易云按 ID 派发，独立应用、版本、实际进度和结束都要吻合', async t => {
   let media = {appId:'cloudmusic.exe', state:'idle', title:'', artist:'', album:''};
   let dispatched;
@@ -201,6 +255,7 @@ test('Windows 网易云按 ID 派发，独立应用、版本、实际进度和�
     album:'Good Faith', durationMs:195000,positionMs:1000};
   media = {...playing,appId:'spotify.exe'};
   assert.equal((await p.snapshot()).state, 'awaiting_operator');
+  assert.match(p.pending().detail,/已发出播放请求.*尚未确认/);
   media = {...playing,album:'Live'};
   assert.equal((await p.snapshot()).state, 'awaiting_operator');
   media = playing;
@@ -356,6 +411,22 @@ test('只清退没有派发记录的尝试，迟到命令和无关的活动声�
 });
 
 const powershell = process.env.BILISONGBOX_TEST_PWSH || (process.platform === 'win32' ? 'powershell.exe' : undefined);
+test('Windows 网易云保留注册的 --webcmd= 传参格式，拒绝额外参数和错误程序', {skip:!powershell}, async t => {
+  const dir = await temporary();
+  const helper=path.join(dir,'handler.ps1');
+  const nativeScript=fileURLToPath(new URL('../src/music/native/windows-player.ps1',import.meta.url));
+  await writeFile(helper,[
+    '. $args[0]',
+    '$correct = Get-DeclaredOrpheusCommand \'"C:\\Music Path\\cloudmusic.exe" --webcmd="%1"\'',
+    '$other = Get-DeclaredOrpheusCommand \'"C:\\bad.exe" --webcmd="%1"\'',
+    '$extra = Get-DeclaredOrpheusCommand \'"C:\\cloudmusic.exe" --webcmd="%1" --extra\'',
+    '$unbalanced = Get-DeclaredOrpheusCommand \'"C:\\cloudmusic.exe" --webcmd="%1\'',
+    '@{exe=$correct.exe; option=$correct.option; rejected=(!$other -and !$extra -and !$unbalanced)} | ConvertTo-Json -Compress'
+  ].join('\n'));
+  const {stdout}=await promisify(execFile)(powershell,['-NoProfile','-NonInteractive','-File',helper,nativeScript],{timeout:10000});
+  assert.deepEqual(JSON.parse(stdout.trim()),{exe:'C:\\Music Path\\cloudmusic.exe',option:'--webcmd=',rejected:true});
+});
+
 test('PowerShell 能识别已注册的网易云命令和 QQ 官方链接并拒绝无关处理程序', {skip:!powershell}, async t => {
   const dir = await temporary();
   const helper = path.join(dir, 'test-native.ps1');

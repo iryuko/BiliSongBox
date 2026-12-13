@@ -124,6 +124,8 @@ function renderService(error) {
   const warning = id('network-warning');
   warning.hidden = online;
   if (!online) {
+    id('desktop-netease').hidden = true;
+    id('desktop-netease').removeAttribute('href');
     const reason = error.status === 403 ? '本机会话已更新。' : '暂时无法连接本机点歌服务。';
     warning.replaceChildren(reason + (state ? '当前显示上次读到的状态。' : '正在重试。') + ' ');
     const link = element('a', 'text-link', '重新打开控制台');
@@ -233,13 +235,24 @@ function renderDesktop() {
   const target = state.desktopTarget;
   const allowed = allowedDesktopReports(target);
   id('desktop-target').hidden = !allowed.length;
+  const launch = id('desktop-netease');
+  const canLaunch = online && target?.provider === 'netease' && target.manual && !target.orphan &&
+    target.state === 'awaiting_operator' && state.playing?.status === 'starting' &&
+    state.playing.attemptId === target.attemptId && /^[1-9]\d{0,15}$/.test(target.trackId) &&
+    Number.isSafeInteger(Number(target.trackId));
+  launch.hidden = !canLaunch;
+  if (canLaunch) {
+    const payload = {type:'song', id:Number(target.trackId), cmd:'play', channel:'webset'};
+    launch.href = 'orpheus://' + btoa(JSON.stringify(payload));
+  } else launch.removeAttribute('href');
   if (!allowed.length) return;
   id('desktop-target-heading').textContent = target.orphan ? '核对上次播放' : '客户端播放确认';
   id('desktop-title').textContent = byline(target.title, target.artist);
   const detail = target.orphan ? '请核对上次派发的曲目，并确认客户端已暂停或播完。'
     : target.state === 'paused' ? '已确认客户端停声，可以切歌。'
     : target.state === 'playing' ? '已记录人工开播确认。自然结束后请确认播完，切歌前先在客户端暂停。'
-    : '核对客户端正在播放的曲目，再确认实际状态。';
+    : canLaunch ? '若客户端没开始播放，点「唤起网易云播放」。没有反应可点「打开官方歌曲」手动播放。听到这首歌后再点「已开始」。'
+    : '若客户端没开始播放，点「打开官方歌曲」手动播放。听到这首歌后再点「已开始」。';
   id('desktop-detail').textContent = byline(platform(target.provider), target.detail, detail);
   const link = id('desktop-open');
   link.hidden = Boolean(target.orphan);
@@ -344,6 +357,13 @@ function replaceRows(content, rows) {
 }
 
 function renderQueue() {
+  const receipt = id('browser-receipt');
+  const order = state.browser?.lastOrder;
+  if (changed('browser-receipt',order)) {
+    receipt.hidden = !order;
+    receipt.textContent = order ? '上次网页点歌 · ' + order.message : '';
+    receipt.classList.toggle('warning', !!order && !order.accepted);
+  }
   const pending = waitingRows(state);
   const recent = state.recent || [];
   const isQueue = queueView === 'queue';

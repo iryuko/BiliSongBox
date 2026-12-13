@@ -49,7 +49,8 @@
   function read(page, row, emit) {
     if (row.closest(ignored)) return;
     const content = row.querySelector('.danmaku-content, .danmaku-item-content');
-    const text = (row.dataset.danmaku ?? (content && !content.querySelector('img, svg, canvas') ? content.textContent : '')).trim();
+    const text = row.dataset.danmaku?.trim() ||
+      (content && !content.querySelector('img, svg, canvas') ? content.textContent.trim() : '');
     if (!text) { if (!emit) page.nodes.set(row, 'initial'); return; }
     const validId = (id) => typeof id === 'string' && /^[A-Za-z0-9][\w.:-]{0,127}$/.test(id) &&
       !/^(?:[0-]+|undefined|null|none|nan|false)$/i.test(id);

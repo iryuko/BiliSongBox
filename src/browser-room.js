@@ -9,7 +9,6 @@ const detail = {
   'waiting-page': '已配对，等候打开目标直播间网页',
   'page-connected': '已连接直播间网页，正在识别弹幕列表',
   listening: '已识别弹幕列表，等候观众新发的点歌',
-  receiving: '直播间网页已收到新的点歌弹幕',
   standby: '同房间的主来源正在接单，网页在旁监听',
   disconnected: '暂未收到直播间网页心跳，请检查浏览器标签页',
 };
@@ -70,7 +69,7 @@ export class BrowserRoom {
     const source = this.coverage(roomId) || null;
     if (this.page && this.page.coveredBy !== source) {
       // A batch observed on the old side of the cutover must never become a fallback order.
-      Object.assign(this.page, { lease: secret(), ack: 0, receipt: null, coveredBy: source, received: false });
+      Object.assign(this.page, { lease: secret(), ack: 0, receipt: null, coveredBy: source, lastOrder: null });
     }
     return source;
   }
@@ -86,9 +85,10 @@ export class BrowserRoom {
       else if (!online) status = 'disconnected';
       else if (!panelReady) status = 'page-connected';
       else if (coveredBy) status = 'standby';
-      else status = this.page.received ? 'receiving' : 'listening';
+      else status = this.page.lastOrder?.accepted ? 'receiving' : 'listening';
     }
-    return { mode: 'browser', status, detail: detail[status], roomId, paired, panelReady, coveredBy,
+    const lastOrder = panelReady && !coveredBy ? this.page.lastOrder : null;
+    return { mode: 'browser', status, detail: lastOrder?.message || detail[status], lastOrder, roomId, paired, panelReady, coveredBy,
       lastSeenAt: paired ? this.lastSeenAt : null, lastEventAt: paired ? this.lastEventAt : null,
       lastAcceptedAt: paired ? this.lastAcceptedAt : null };
   }
@@ -117,7 +117,7 @@ export class BrowserRoom {
     if (!owned) {
       if (this.page && now - this.lastSeenAt <= this.leaseMs && (this.page.panelReady || !panelReady))
         return { ok: true, active: false, lease: null, ack: 0, coveredBy };
-      this.page = { sessionId, lease: secret(), ack: 0, receipt: null, panelReady, coveredBy, received: false };
+      this.page = { sessionId, lease: secret(), ack: 0, receipt: null, panelReady, coveredBy, lastOrder:null };
     }
     const page = this.page;
     if (events.length) {
@@ -128,11 +128,15 @@ export class BrowserRoom {
         if (!coveredBy) {
           for (const event of events) {
             const result = this.engine.accept({ ...event, roomId: pair.roomId });
-            if (!result.duplicate && !result.ignored) this.lastAcceptedAt = now;
+            const accepted = !result.duplicate && !result.ignored;
+            if (accepted) this.lastAcceptedAt = now;
+            const outcome = result.ignored ? '未入队 · ' + result.reason
+              : result.duplicate ? '重复弹幕，原排号 #' + result.seq : '已入队 #' + result.seq;
+            const title = parseCommand(event.text).query;
+            page.lastOrder = {accepted, message:new Date(now).toTimeString().slice(0,8) + ' · 「' + title + '」' + outcome};
           }
         }
         this.lastEventAt = now;
-        page.received = true;
         page.ack = batchNo;
         page.receipt = key;
       }

@@ -24,6 +24,32 @@ function setup(t) {
 }
 const song = (id) => ({ id, text: '点歌 ' + id, username: '主播的观众' });
 
+test('网页接收反馈给出排号或拒绝原因，重发、心跳与标签交接不冒充成功', t => {
+  const {input, send, advance, engine} = setup(t);
+  const {lease} = send({});
+  const post = (batchNo, ...ids) => send({lease,batchNo,events:ids.map(id=>({...song(id),userId:'viewer'}))});
+  post(1,'甲','乙','丙');
+  assert.match(input.view().detail,/丙.*#3/);
+  advance(5);
+  post(2,'丁');
+  const rejected=input.view();
+  assert.equal(rejected.status,'listening');
+  assert.match(rejected.detail,/丁.*未入队.*三首/);
+  assert.equal(rejected.lastAcceptedAt,1000);
+  assert.equal(rejected.lastEventAt,1005);
+  advance(5);
+  post(2,'丁');
+  send({lease});
+  assert.equal(input.view().detail,rejected.detail);
+  post(3,'甲');
+  assert.match(input.view().detail,/重复.*#1/);
+  assert.equal(engine.rows().length,3);
+  assert.equal(engine.recent().length,0);
+  send({lease,release:true});
+  send({sessionId:'new'});
+  assert.doesNotMatch(input.view().detail,/甲|丙|丁/);
+});
+
 test('只在本机配对时返回随机密钥，房号和撤销立即生效，重启保持配对', (t) => {
   const { engine, input, send, options, token } = setup(t);
   assert.match(token, /^[a-zA-Z0-9_-]{40,}$/);

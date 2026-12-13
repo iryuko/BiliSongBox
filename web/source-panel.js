@@ -2,11 +2,16 @@ import { element } from './view.js';
 
 export const sourceNames = {browser:'直播间网页',logtail:'弹幕日志',openlive:'开放平台'};
 const labels = {unpaired:'未配对',unconfigured:'未配置','waiting-page':'等待打开房间','page-connected':'等待弹幕列表',
-  listening:'正在监听',receiving:'已收到点歌',standby:'备用监听',disconnected:'页面已断开',
+  listening:'正在监听',receiving:'上一条已入队',standby:'备用监听',disconnected:'页面已断开',
   connecting:'连接中',connected:'正在监听',reconnecting:'重连中',stopped:'已停止',degraded:'接收异常',error:'连接失败'};
 export function statusOf(channel) {return labels[channel?.status] || channel?.status || '未配置';}
 function time(at) { return new Date(at).toLocaleTimeString('zh-CN',{hour12:false}); }
 export function badge(node, channel) {
+  if (channel?.lastOrder?.accepted === false) {
+    node.className='tag caution';
+    node.textContent='上一条未新增';
+    return;
+  }
   const ok = ['connected','listening','receiving','standby'].includes(channel?.status);
   node.className = 'tag ' + (ok ? 'good' : ['degraded','error','disconnected'].includes(channel?.status) ? 'caution':'');
   node.textContent = statusOf(channel);

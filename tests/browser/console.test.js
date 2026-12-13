@@ -6,6 +6,48 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { createSongBox } from '../../src/app.js';
+import { createDesktopProviders } from '../../src/music/desktop.js';
+
+test('弹幕入队后网易云自动派发失败可手动唤起原曲，确认前不会标播放或派下一首',async t=>{
+  const dir = await mkdtemp(path.join(os.tmpdir(),'songbox-handoff-'));
+  let browser,service;
+  t.after(async()=>{await browser?.close();await service?.close();await rm(dir,{recursive:true,force:true});});
+  const env={BILISONGBOX_NETEASE_HANDOFF:'1',BILISONGBOX_WINDOWS_MEDIA:'1'};
+  const sent=[];
+  const desktopProviders=createDesktopProviders({platform:'win32',env,windowsCall:async(action,args)=>{
+    if(action==='neteasePlay') {sent.push(args.id);return {accepted:false};}
+    return null;
+  }});
+  for(const [id,title] of [['101','第一首'],['102','第二首']])
+    await desktopProviders[0].addTrack({url:'https://music.163.com/song?id='+id,title,artist:'甲'});
+  service=await createSongBox({dataDir:dir,profile:'test',desktopProviders,env,intervalMs:60});
+  const origin='http://127.0.0.1:'+await service.listen(0);
+  browser=await chromium.launch({channel:process.env.BILISONGBOX_CHROME_CHANNEL||undefined});
+  const page=await browser.newPage({viewport:{width:390,height:840}});
+  await page.goto(origin+'/console');
+  await page.locator('#service-status.online').waitFor();
+  for(const n of ['一','二']){
+    const r=await page.request.post(origin+'/api/v1/dev/replay',{headers:{'X-Songbox-Request':'1'},
+      data:{cmd:'LIVE_OPEN_PLATFORM_DM',data:{room_id:100,msg_id:n,msg:'点歌 第'+n+'首 甲'}}});
+    assert.equal(r.status(),200);
+  }
+  await page.locator('#desktop-target').waitFor({timeout:5000});
+  const link=page.getByRole('link',{name:'唤起网易云播放'});
+  assert.equal(await link.isVisible(),true);
+  const href=await link.getAttribute('href');
+  assert.ok(href.startsWith('orpheus://'));
+  assert.deepEqual(JSON.parse(Buffer.from(href.slice(10),'base64')),{type:'song',id:101,cmd:'play',channel:'webset'});
+  assert.match(await page.locator('#desktop-detail').innerText(),/听到/);
+  assert.deepEqual(sent,['101']);
+  assert.equal(service.engine.rows()[0].status,'starting');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await page.locator('[data-desktop-state=playing]').click();
+  await link.waitFor({state:'hidden',timeout:4000});
+  assert.deepEqual(sent,['101']);
+  await page.locator('[data-desktop-state=ended]').click();
+  await page.locator('#desktop-title').filter({hasText:'第二首'}).waitFor({timeout:5000});
+  assert.deepEqual(sent,['101','102']);
+});
 
 test('从本地 HTML 进入点歌台，文件预览不依赖服务端资源', async (t) => {
   const browser = await chromium.launch({ channel: process.env.BILISONGBOX_CHROME_CHANNEL || undefined });

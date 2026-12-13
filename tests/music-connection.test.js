@@ -379,9 +379,10 @@ test('随包的网易云 CLI 在真实私有目录写加密配置，使用模拟
     "};",
   ].join('\n'));
   const modules = fileURLToPath(new URL('../node_modules/',import.meta.url));
+  const startup = fileURLToPath(new URL('../src/music/native/ncm-startup.mjs',import.meta.url));
   const runFile = async (node, args, init) => promisify(execFile)(node, [
     '--permission', '--allow-fs-read='+modules, '--allow-fs-read='+dir, '--allow-fs-write='+dir,
-    '--require', fixture, ...args
+    '--allow-fs-read='+startup, '--require', fixture, ...args
   ], init);
   const [p] = providers(t,{dataDir:dir,env:{BILISONGBOX_NCM_CLI:'auto'},runFile});
   const {privateKey} = generateKeyPairSync('rsa', {modulusLength:2048,
@@ -397,6 +398,62 @@ test('随包的网易云 CLI 在真实私有目录写加密配置，使用模拟
   const result = await p.startLogin();
   assert.deepEqual([result.status,result.url],['authorization_required','https://music.163.com/login?codekey=fixture']);
   assert.equal((await p.testConnection('测试曲')).catalog.status,'login_required');
+});
+
+test('辅助网络服务无响应时，随包工具能保存密钥并发起授权，模拟扫码后的搜索可用', {timeout:18000}, async t => {
+  const dir = await realpath(await mkdtemp(path.join(fixtureRoot, 'slow-')));
+  const fixture = path.join(dir,'slow.cjs');
+  await writeFile(fixture, [
+    "require('node:net').Socket.prototype.connect = function () { throw Error('offline'); };",
+    "const child = require('node:child_process');",
+    "child.spawn = () => Object.assign(new (require('node:events').EventEmitter)(), {pid:1234,unref(){}});",
+    "require('node:module').syncBuiltinESMExports();",
+    "global.fetch = async (input, init) => {",
+    "  const u = new URL(input);",
+    "  if (['api.ipify.org','api.ip.sb','ifconfig.me','registry.npmjs.org'].includes(u.hostname)) {",
+    "    await require('node:timers/promises').setTimeout(20000, null, {signal:init?.signal});",
+    "    throw Error('auxiliary timeout');",
+    "  }",
+    "  if (u.hostname !== 'openncm.music.163.com') throw Error('offline');",
+    "  if (u.pathname.endsWith('/login/anonymous')) return Response.json({code:200,data:{accessToken:'guest',expiresIn:300}});",
+    "  if (u.pathname.endsWith('/qrcodekey/get/v2')) return Response.json({code:200,data:{qrCodeUrl:'https://music.163.com/login?codekey=test',uniKey:'test'}});",
+    "  return Response.json({code:200,data:{records:[{name:'听歌',originalId:'101',artists:[{name:'甲'}]}]}});",
+    "};",
+  ].join('\n'));
+  // Song search is loaded from a dynamic manifest after real phone login.
+  // Model that command in a child under the same slow-network conditions.
+  const search=path.join(dir,'search.mjs');
+  await writeFile(search,[
+    "if (!process.argv.includes('--keyword=听歌')) process.exit(1);",
+    "await fetch('https://api.ipify.org/').catch(()=>{});",
+    "const response=await fetch('https://openncm.music.163.com/test-catalog');",
+    "console.log(JSON.stringify(await response.json()));",
+  ].join('\n'));
+  let phoneConfirmed = false;
+  const runFile = (node,args,opts) => {
+    if (phoneConfirmed && args[1] === 'login' && args[2] === '--check')
+      return Promise.resolve({stdout:'{"success":true}'});
+    if (phoneConfirmed && args[1] === 'search') args = [search, ...args.slice(1)];
+    return promisify(execFile)(node,['--require',fixture,...args],opts);
+  };
+  const [p] = providers(t,{dataDir:dir,env:{BILISONGBOX_NCM_CLI:'auto'},runFile});
+  const privateKey=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'}).toString();
+  const saved=await p.configureCredentials({appId:'101',privateKey},{signal:AbortSignal.timeout(5000)});
+  assert.ok(saved.configured);
+  assert.equal((await p.startLogin({signal:AbortSignal.timeout(6500)})).status,'authorization_required');
+  phoneConfirmed = true;
+  const verified=await p.testConnection('听歌',{signal:AbortSignal.timeout(5000)});
+  assert.equal(verified.catalog.matched,1,verified.catalog.detail);
+  assert.equal((await p.search('听歌',{signal:AbortSignal.timeout(5000)}))[0].id,'101');
+});
+
+test('网易云官方工具超时或缺少查歌命令时，提示具体故障并保护凭据', async t => {
+  let failure = {killed:true,stderr:'SECRET'};
+  const [p] = providers(t,{env:{BILISONGBOX_NCM_CLI:'auto'},
+    runFile:async()=>{throw Object.assign(new Error('SECRET'),failure);}});
+  await assert.rejects(p.search('听歌'),err => /查歌.*超时/.test(err.message) && !err.message.includes('SECRET'));
+  failure={stderr:"error: unknown command 'search' SECRET"};
+  await assert.rejects(p.search('听歌'),err => /查歌命令/.test(err.message) && !err.message.includes('SECRET'));
 });
 
 test('首次填写私有配置时，待授权的查询只访问该工作区，保存失败也不替换此前的一对凭据', async (t) => {

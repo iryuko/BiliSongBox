@@ -60,6 +60,10 @@ export async function findNcmCli(env) {
 export function ncmProcessEnv(env, profileDir) {
   const child = Object.fromEntries(Object.entries(env)
     .filter(([key]) => !/^(?:BILISONGBOX_|BILI_|QQMUSIC_API_KEY$|NODE_OPTIONS$|NODE_PATH$)/iu.test(key)));
+  // Auto-discovery validates the exact CLI digest. Do not change the process
+  // configuration for a separately managed external CLI.
+  if (profileDir || !env.BILISONGBOX_NCM_CLI || env.BILISONGBOX_NCM_CLI === 'auto')
+    child.NODE_OPTIONS = '--import=' + new URL('./ncm-startup.mjs', import.meta.url).href;
   if (profileDir) {
     // The CLI uses os.homedir() for credentials, tokens and its device file. Its own
     // background authorization process must inherit this same isolated user profile.

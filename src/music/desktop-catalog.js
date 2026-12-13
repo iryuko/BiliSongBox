@@ -131,8 +131,14 @@ async function runNcm(options, args, signal) {
     }
     return JSON.parse(stdout.replace(/^\uFEFF/u,'').trim());
   } catch (err) {
+    if (signal?.reason?.name === 'TimeoutError' || err.killed || err.name === 'TimeoutError') {
+      const step = {config:'保存凭据',login:'目录授权',search:'查歌'}[args[0]];
+      throw musicError('PROVIDER_UNAVAILABLE','网易云' + step + '超时。请检查网络并重试，暂时无法确认授权状态。',504);
+    }
     signal?.throwIfAborted();
     const message = String(err.stdout || stdout) + ' ' + String(err.stderr || '');
+    if (/unknown command ['"]search['"]/iu.test(message))
+      throw musicError('PROVIDER_UNAVAILABLE','网易云官方工具未加载查歌命令。请完成目录授权，再点「测试查歌与客户端」');
     if (/API\s*key\s*未设置/iu.test(message)) {
       throw musicError('LOGIN_REQUIRED', '请先在连接设置保存网易云开放平台的 App ID 和 Private Key，再发起目录授权');
     }

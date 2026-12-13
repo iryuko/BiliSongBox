@@ -482,6 +482,8 @@ function makeService({ engine, local, providers, options, guard, profile, env })
   app.use((req, res) => res.status(404).json({ error: '没有这个入口' }));
   app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);
+    if (err.name === 'TimeoutError' && req.path.startsWith('/api/v1/connections/'))
+      return res.status(504).json({ error: '连接音乐平台超时。请检查网络，确认当前配置状态后重试。' });
     const status = err.status || err.statusCode || 400;
     res
       .status(status >= 400 && status < 600 ? status : 500)

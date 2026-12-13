@@ -166,6 +166,18 @@ test('真实 MV3 扩展在本机配对，只把目标直播间页面的新弹幕
     [['bilibili', '7734200', 'test-01'], ['bilibili', '7734200', 'test-02']]);
   assert.deepEqual(aliases.recent, []);
   await full.evaluate(() => {
+    document.querySelector('#chat-items').insertAdjacentHTML('beforeend',
+      '<div class="danmaku-item" data-danmaku=" "><span class="danmaku-content">点歌 雨后 SongBox</span></div>' +
+      '<div class="danmaku-item" data-danmaku=""><span class="danmaku-content">点歌 表情<img></span></div>' +
+      '<div class="danmaku-item" data-danmaku="点歌 星轨"><span class="danmaku-content">点歌 其他</span></div>');
+  });
+  const extra = await waitFor(s=>s.queue.some(r=>r.query==='星轨'));
+  assert.deepEqual(extra.queue.slice(-2).map(r=>r.query),['雨后 SongBox','星轨']);
+  assert.deepEqual(extra.recent,[]);
+  await operator.locator('#browser-detail').filter({hasText:/星轨.*#\d+/}).waitFor({timeout:4500});
+  await operator.locator('#nav-console').click();
+  await operator.locator('#browser-receipt').filter({hasText:/星轨.*#\d+/}).waitFor({timeout:4500});
+  await full.evaluate(() => {
     const obsolete = document.querySelector('#chat-items');
     obsolete.id = 'archive';
     obsolete.insertAdjacentHTML('beforeend',

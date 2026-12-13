@@ -96,7 +96,8 @@ function createProvider(id, options, native) {
     return {...capabilities, playbackConfirmed};
   }
   function observeMedia(media) {
-    const unknown = (detail = '请核对客户端，当前媒体信息、版本或进度不足以确认这次播放') =>
+    const unknown = (detail = !evidence.confirmed && evidence.handoffDetail ||
+      '请核对客户端，当前媒体信息、版本或进度不足以确认这次播放') =>
       ({attemptId:current.attemptId, trackId:current.track.id, state:'awaiting_operator', detail});
     const track = current.track;
     const identity = mediaIdentity(track, media);
@@ -230,10 +231,11 @@ function createProvider(id, options, native) {
       if (native.canDispatch(id)) {
         try {
           await native.dispatch(id, track, signal);
-          current.detail = '已将播放请求交给客户端，等待实播状态';
+          current.detail = '已发出播放请求，尚未确认客户端正在播放这首歌';
         } catch {
-          current.detail = '客户端未确认此次派发。请核对是否已播放，再决定是否手动打开歌曲';
+          current.detail = '客户端未确认此次派发';
         }
+        if (evidence) evidence.handoffDetail = current.detail;
       }
       return snapshotValue();
     },

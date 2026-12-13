@@ -62,13 +62,13 @@ function Pause-ExpectedPlayer($request) {
 function Get-DeclaredOrpheusCommand([string]$registered) {
     # Only reproduce a Windows-registered CloudMusic handler with a single URL argument.
     # Never evaluate the registry command string.
-    $m = [regex]::Match($registered, '^\s*(?:"([^"]+\.exe)"|([^"]+?\.exe))\s+(?:(--?webcmd)\s+)?"?%[1l]"?\s*$',
+    $m = [regex]::Match($registered, '^\s*(?:"([^"]+\.exe)"|([^"]+?\.exe))\s+(?:(--?webcmd=)|(--?webcmd)\s+)?(?:"%[1l]"|%[1l])\s*$',
         [Text.RegularExpressions.RegexOptions]::IgnoreCase)
     if (!$m.Success) { return $null }
     $exe = $m.Groups[1].Value
     if (!$exe) { $exe = $m.Groups[2].Value }
     if ($exe -notmatch '^[A-Z]:\\' -or ($exe -split '\\')[-1] -ne 'cloudmusic.exe') { return $null }
-    return @{exe=$exe; option=$m.Groups[3].Value}
+    return @{exe=$exe; option=($m.Groups[3].Value + $m.Groups[4].Value)}
 }
 
 function Get-NeteaseHandler {
@@ -88,7 +88,8 @@ function Open-NeteaseSong([string]$id) {
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = $handler.exe
     $start.UseShellExecute = $false
-    $start.Arguments = ($handler.option + ' ' + $uri).Trim()
+    $start.Arguments = if ($handler.option.EndsWith('=')) { $handler.option + $uri }
+        else { ($handler.option + ' ' + $uri).Trim() }
     $process = [Diagnostics.Process]::Start($start)
     $process.Dispose()
     return @{accepted=$true}

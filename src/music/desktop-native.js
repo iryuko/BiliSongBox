@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -120,10 +121,30 @@ async function detectMacApp(id, runFile, signal) {
   return {detected:false, dispatch:false};
 }
 
-export function createNativeController({platform, env, runFile, windowsCall}) {
+// The media helper may be unavailable on a Windows installation. Look up the
+// registered handler independently, without running the registry command line.
+async function windowsNeteaseHandler(env, runFile, statFile, signal) {
+  try {
+    const reg = path.win32.join(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows','System32','reg.exe');
+    const {stdout} = await runFile(reg, ['query','HKCR\\orpheus\\shell\\open\\command','/ve'],
+      {signal, windowsHide:true, shell:false, timeout:1000, maxBuffer:16384});
+    const lines = stdout.trim().split(/\r?\n/u).filter(line=>line.trim());
+    if (lines.length !== 2 || !/^HKEY_CLASSES_ROOT\\orpheus\\shell\\open\\command$/iu.test(lines[0].trim())) return;
+    const value = /^\s*\([^)]*\)\s+REG_SZ\s+(.+)$/iu.exec(lines[1])?.[1];
+    const match = /^(?:"([^"]+)"|([^\s"]+))\s+(?:(--?webcmd=)|(--?webcmd)\s+)?(?:"%[1l]"|%[1l])\s*$/iu.exec(value || '');
+    if (!match) return;
+    const exe = match[1] || match[2];
+    if (!/^[a-z]:\\(?:[^<>:"/\\|?*%\u0000-\u001f\ufffd]+\\)*cloudmusic\.exe$/iu.test(exe) ||
+        path.win32.normalize(exe) !== exe || !(await statFile(exe)).isFile()) return;
+    return {exe, option:match[3] || match[4] || ''};
+  } catch { signal?.throwIfAborted(); }
+}
+
+export function createNativeController({platform, env, runFile, windowsCall, statFile=stat, spawnClient=spawn}) {
   const worker = windowsWorker(env);
   const call = windowsCall || worker.call;
   const windows = platform === 'win32';
+  const unavailable = new Set();
   const canObserve = () => windows && env.BILISONGBOX_WINDOWS_MEDIA === '1';
   const appId = id => id === 'netease' ? env.BILISONGBOX_NETEASE_AUMID || 'cloudmusic.exe'
     : env.BILISONGBOX_QQ_AUMID || 'QQMusic.exe';
@@ -149,18 +170,29 @@ export function createNativeController({platform, env, runFile, windowsCall}) {
           clientDetected = result.detected;
           dispatch = dispatchEnabled && result.dispatch;
         }
-      } catch { signal?.throwIfAborted(); }
+        unavailable.delete(id);
+      } catch {
+        signal?.throwIfAborted();
+        if (windows) {
+          unavailable.add(id);
+          if (id === 'netease' && dispatchEnabled && await windowsNeteaseHandler(env,runFile,statFile,signal))
+            clientDetected = dispatch = true;
+        }
+      }
       const target = !dispatchEnabled ? '轮到后由主播在原客户端点播'
         : !dispatch ? '尚未检测到客户端点播入口，可手动打开歌曲'
         : id === 'netease' ? '已检测到网易云客户端的点播协议' : '已找到 QQ 音乐的搜索控件，轮到时会核对目标行和播放按钮';
-      const feedback = observation ? '已发现目标 Windows 媒体会话，播放时再核对曲目信息与进度'
+      const feedback = unavailable.has(id) ? 'Windows 媒体助手暂不可用，请在点歌台手动确认实播和结束'
+        : observation ? '已发现目标 Windows 媒体会话，播放时再核对曲目信息与进度'
         : observationEnabled ? '尚未发现目标媒体会话，由主播确认实播' : '由主播核对实播、停声与结束';
       return {clientDetected, dispatchEnabled, observationEnabled, nativeDispatch:dispatch, nativeObservation:observation,
         dispatchSupported:windows || (platform === 'darwin' && id === 'netease'), observationSupported:windows,
         detail:target + '。' + feedback};
     },
     async dispatch(id, track, signal) {
-      if (windows) {
+      // Select a single transport before dispatch. A lost acknowledgement
+      // after handing over a song must never trigger a second launch.
+      if (windows && !(id === 'netease' && unavailable.has(id))) {
         const result = await call(id === 'netease' ? 'neteasePlay' : 'qqPlay',
           {id:track.id, title:track.title,artist:track.artist,album:track.album || '', version:track.version || ''}, signal);
         if (!result?.accepted) throw offline();
@@ -168,10 +200,23 @@ export function createNativeController({platform, env, runFile, windowsCall}) {
       }
       const payload = {type:'song', id:Number(track.id), cmd:'play', channel:'webset'};
       const url = 'orpheus://' + Buffer.from(JSON.stringify(payload), 'ascii').toString('base64');
+      if (windows) {
+        const handler = await windowsNeteaseHandler(env,runFile,statFile,signal);
+        signal?.throwIfAborted();
+        if (!handler) throw offline();
+        const {exe,option} = handler;
+        const args = option.endsWith('=') ? [option + url] : [option,url].filter(Boolean);
+        await new Promise((resolve,reject)=>{
+          const child = spawnClient(exe,args,{shell:false,stdio:'ignore',detached:true});
+          child.once('error',reject);
+          child.once('spawn',()=>{child.unref();resolve();});
+        });
+        return;
+      }
       await runFile('/usr/bin/open', ['-b','com.netease.163music',url], {signal,timeout:6000,maxBuffer:65536});
     },
     async read(id, signal) {
-      if (!canObserve()) return null;
+      if (!canObserve() || unavailable.has(id)) return null;
       const source = appId(id);
       const value = await call('read', {appId:source, includeQqId:id === 'qqmusic' && env.BILISONGBOX_QQ_UIA === '1'}, signal);
       return typeof value?.appId === 'string' && normalize(value.appId) === normalize(source) ? value : null;
