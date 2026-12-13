@@ -177,14 +177,22 @@ test('网页 HTTP 与实际追加的 JSONL 先后收到同房 msg_id，每个真
     timestamp: Math.floor(Date.now() / 1000), dm_type: 0, open_id: 'viewer', uname: '同一人', msg: '点歌 星轨' } }) + '\n';
   await appendFile(file, line('test-01') + line('test-02'));
   let state;
+  // The queue commit precedes the log reader's asynchronous file identity
+  // check. Wait for actual takeover before asking the browser to resume.
   for (let i = 0; i < 150; i++) {
     state = await api('state');
-    if (state.queue.some((r) => JSON.parse(r.eventKey)[2] === 'test-02')) break;
+    if (state.browser.coveredBy === 'logtail' &&
+        state.queue.some((r) => JSON.parse(r.eventKey)[2] === 'test-02')) break;
     await delay(25);
   }
+  assert.equal(state.browser.status, 'standby');
+  assert.equal(state.browser.coveredBy, 'logtail');
   assert.deepEqual(state.queue.map((r) => JSON.parse(r.eventKey)[2]), ['test-01', 'test-02']);
   await api('settings', { logPath: '' });
   const resumed = await events({});
+  assert.equal(resumed.coveredBy, null);
+  assert.notEqual(resumed.lease, first.lease);
+  assert.equal(resumed.ack, 0);
   await events({ lease: resumed.lease, batchNo: 1, events: [
     row('dom-2', 'test-02'), row('dom-3', 'test-03'), row('dom-4', '0'), row('dom-5', null),
   ] });
