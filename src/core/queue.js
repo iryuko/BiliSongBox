@@ -37,11 +37,13 @@ export class QueueEngine {
     dbPath,
     providers,
     now = Date.now,
+    builtin = false,
     searchTimeoutMs = 8000,
     choiceMs = 30000,
     intervalMs = 500,
   }) {
     this.store = new Store(dbPath);
+    this.builtin = builtin;
     this.providers = new Map(providers.map((p) => [p.id, p]));
     this.now = now;
     this.searchTimeoutMs = searchTimeoutMs;
@@ -54,6 +56,20 @@ export class QueueEngine {
     this.settings = { ...defaults, ...this.store.setting('settings', {}) };
     this.pauseReason = this.store.setting('pauseReason', '');
     this.store.db.exec("UPDATE requests SET status='received' WHERE status='resolving'");
+    if (builtin) {
+      // A previous desktop handoff cannot resume in the browser. Re-resolve
+      // legacy choices and unconfirmed requests, retaining order and IDs.
+      for (const row of this.rows()) {
+        if (row.status==='choice' || audible.has(row.status) ||
+            (row.status==='ready' && !this.store.setting('builtinQueue',false))) {
+          this.store.update(row.seq,{status:'received',provider:row.searchPlan?.order[0] || row.provider,
+            track:null,candidates:[],attemptId:null,attemptAt:null,positionMs:-1,choiceSince:null,
+            searchTries:0,retryAt:0,reason:'已切换到内置播放器，重新查歌'});
+        }
+      }
+      this.store.setSetting('builtinQueue',true);
+      if (/^(播放命令结果待核对|播放器状态待核对)/u.test(this.pauseReason)) this.resume();
+    }
     this.recovering = new Set(
       this.store
         .active()
@@ -314,7 +330,7 @@ export class QueueEngine {
   async searchMatches(p, query, signal, playableOnly) {
     const keyword = query.replace(/\s+-\s+/gu, ' ');
     const tracks = await limited(s => p.search(keyword, {signal:s}), this.searchTimeoutMs, signal);
-    return matchTracks(query, playableOnly ? tracks.filter(track => track?.playable !== false) : tracks);
+    return matchTracks(query, playableOnly ? tracks.filter(track => track?.playable !== false || (p.builtin && track?.catalogRestricted)) : tracks);
   }
 
   // Keep the active source with the order so a restart can resume a partially searched request.
@@ -331,21 +347,21 @@ export class QueueEngine {
     const reason = firstIssue
       ? (this.providers.get(target)?.label || target) + '检索未完成：' + firstIssue.message + '。其他来源未找到匹配版本，可重试。'
       : '可用音源中没有匹配的可播放版本。请核对歌名和歌手，或连接音乐平台后重试。';
-    this.setRow(item.seq, {provider:target, status:'choice', candidates:[], choiceSince:null,
+    this.setRow(item.seq, {provider:target, status:this.builtin?'failed':'choice', candidates:[], choiceSince:null,
       searchPlan:{order, issue:firstIssue}, reason}, states);
   }
   async resolve(item, p, signal) {
     try {
       const hits = await this.searchMatches(p, item.query, signal, Boolean(item.searchPlan));
       if (signal.aborted || this.closed) return;
-      if (hits.length === 1)
+      if (hits.length === 1 || (hits.length && (p.autoSelect || this.builtin)))
         this.setRow(item.seq, { status: 'ready', track: hits[0], reason: '' }, ['resolving']);
       else if (hits.length > 1)
         this.setRow(item.seq, { status: 'choice', candidates: hits, reason: '有多个匹配版本，请选曲' }, [
           'resolving',
         ]);
       else if (item.searchPlan) this.advanceSearch(item);
-      else if (p.addTrack)
+      else if (p.addTrack && !this.builtin)
         this.setRow(
           item.seq,
           { status: 'choice', candidates: [], reason: '未找到匹配版本。可核对歌名和歌手，检查平台连接后重试，或登记已知歌曲' },
@@ -360,6 +376,8 @@ export class QueueEngine {
         const miss = err.code === 'CATALOG_MISS' || songErrors.has(err.code);
         const detail = err.name === 'TimeoutError' ? '查询超时' : err.message;
         this.advanceSearch(item, miss ? null : detail);
+      } else if (this.builtin && (err.code==='CATALOG_MISS' || unavailable.has(err.code))) {
+        this.setRow(item.seq,{status:'failed',reason:err.message},['resolving']);
       } else if (err.code === 'CATALOG_MISS') {
         this.setRow(
           item.seq,
@@ -402,6 +420,11 @@ export class QueueEngine {
         this.setRow(head.seq, { status: 'skipped', reason: '队首等候选曲超时' }, ['choice']);
       return;
     }
+    if (head.status==='ready' && this.builtin && !this.providers.get('local')?.live()) {
+      const reason='请在点歌台点击「启用播放」，之后自动连播';
+      if (head.reason!==reason) this.setRow(head.seq,{reason},['ready']);
+      return;
+    }
     if (head.status === 'ready' && !this.blocked(p.id) && !this.blocked('play:' + p.id)) await this.dispatch(head, p);
   }
   async dispatch(item, p) {
@@ -442,11 +465,12 @@ export class QueueEngine {
       return;
     this.snapshotBefore.set(attemptId, pre);
     try {
-      await limited((s) => p.play(item.track, { attemptId, signal: s }), 8000, signal);
+      await limited((s) => p.play(item.track, { attemptId, signal: s, autoAdvance: true }), 8000, signal);
+      if (this.builtin) this.setRow(item.seq,{lastAdvanceAt:this.now()},['starting']);
     } catch (err) {
-      if (this.closed || this.row(item.seq)?.attemptId !== attemptId) return;
-      if (songErrors.has(err.code)) {
-        this.setRow(item.seq, { status: 'failed', reason: err.message }, ['starting']);
+      if (this.closed || this.row(item.seq)?.attemptId !== attemptId || this.row(item.seq).status!=='starting') return;
+      if (this.builtin || songErrors.has(err.code)) {
+        this.setRow(item.seq, { status: 'failed', reason: err.name==='TimeoutError'?'音频请求超时，已跳过':err.message }, ['starting']);
         this.snapshotBefore.delete(attemptId);
       } else {
         this.setRow(item.seq, { reason: '派发结果待确认，' + err.message }, ['starting']);
@@ -491,12 +515,19 @@ export class QueueEngine {
       (!snap.attemptId || snap.attemptId === item.attemptId);
     const pos = Number.isFinite(snap?.positionMs) ? Math.max(0, Math.floor(snap.positionMs)) : -1;
     const manual = matches && snap.confirmation === 'operator' && snap.attemptId === item.attemptId;
+    const automatic = matches && snap.attemptId === item.attemptId && snap.confirmation === 'automatic';
+    if (matches && ((automatic && snap.state === 'starting') || (snap.state === 'paused' && (p.pending || this.builtin)))) {
+      const reason = snap.detail || (this.builtin?'已暂停播放':'客户端已暂停');
+      if (item.reason !== reason || item.status !== 'starting')
+        this.setRow(item.seq, {status:'starting',reason,positionMs:-1,lastAdvanceAt:this.now()});
+      return;
+    }
     if (
       matches &&
       snap.state === 'ended' &&
-      (item.status === 'playing' || manual || (snap.attemptId === item.attemptId && pos > 0))
+      (item.status === 'playing' || manual || automatic || (snap.attemptId === item.attemptId && pos > 0))
     ) {
-      this.setRow(item.seq, { status: 'done', reason: manual ? '主播确认播完' : '', positionMs: pos });
+      this.setRow(item.seq, { status: 'done', reason: manual ? '主播确认播完' : automatic ? snap.detail : '', positionMs: pos });
       this.snapshotBefore.delete(item.attemptId);
       this.recovering.delete(item.seq);
       return;

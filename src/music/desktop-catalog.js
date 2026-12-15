@@ -132,7 +132,7 @@ async function runNcm(options, args, signal) {
     return JSON.parse(stdout.replace(/^\uFEFF/u,'').trim());
   } catch (err) {
     if (signal?.reason?.name === 'TimeoutError' || err.killed || err.name === 'TimeoutError') {
-      const step = {config:'保存凭据',login:'目录授权',search:'查歌'}[args[0]];
+      const step = {config:'保存凭据',login:'目录授权',search:'查歌',artist:'查歌手作品'}[args[0]];
       throw musicError('PROVIDER_UNAVAILABLE','网易云' + step + '超时。请检查网络并重试，暂时无法确认授权状态。',504);
     }
     signal?.throwIfAborted();
@@ -207,21 +207,66 @@ async function officialSearch(options, query, signal) {
     const state = await runNcm(options, ['login', '--check'], signal);
     if (state?.success !== true) throw classifyNcmError(state?.code, String(state?.message || '未登录'));
   }
+  const records = await ncmSongs(options,query,signal);
+  const tracks = ncmTracks(records,options);
+  if (records.length && !tracks.length) throw musicError('PROVIDER_UNAVAILABLE','网易云返回的记录缺少可核对的单曲 ID、歌名或歌手');
+  if (matchTracks(query, tracks).length) return tracks;
+
+  // A CLI song search can omit the recording even with the exact artist.
+  // Look up at most one artist. An attribution in a cover title is only a
+  // search hint, never a match. Never store encrypted artist IDs in the queue.
+  const supplemental = await artistMatch(options,query,records,signal);
+  return [...supplemental,...tracks];
+}
+
+async function ncmSongs(options, query, signal) {
   const output = await runNcm(options, ['search','song','--keyword='+query,'--userInput=搜索 '+query], signal);
-  if (Number(output?.code) !== 200 || !Array.isArray(output?.data?.records)) {
+  if (Number(output?.code) !== 200 || !Array.isArray(output?.data?.records))
     throw classifyNcmError(output?.code, String(output?.message ?? ''));
-  }
+  return output.data.records.slice(0,100);
+}
+
+function ncmTracks(records,options) {
   const tracks = [];
-  for (const r of output.data.records.slice(0, 20)) {
+  for (const r of records) {
     if (!r || !Array.isArray(r.artists)) continue;
     try {
-      tracks.push(trackFromInput('netease', {id:r.originalId, title:r.name,
+      // The directory flag is not a guarantee about the separate public
+      // player. Keep the original recording ranked even if audio is unavailable.
+      const restricted = r.visible === false || r.playFlag === false;
+      const clientOnly = restricted && !options.builtin && options.env.BILISONGBOX_NETEASE_HANDOFF === '1';
+      const track = trackFromInput('netease', {id:r.originalId, title:r.name,
         artist:r.artists.map(a => a?.name).filter(Boolean).join(' / '), album:r.album?.name,
-        durationMs:r.duration > 0 ? r.duration : undefined, playable:r.visible !== false}));
+        durationMs:r.duration > 0 ? r.duration : undefined, playable:!restricted || clientOnly});
+      if (clientOnly) track.clientOnly = true;
+      if (restricted && options.builtin) track.catalogRestricted = true;
+      if ([1,2,3].includes(r.originCoverType)) track.originCoverType = r.originCoverType;
+      tracks.push(track);
     } catch (e) { if (e.code !== 'INVALID_INPUT') throw e; }
   }
-  if (output.data.records.length && !tracks.length) throw musicError('PROVIDER_UNAVAILABLE','网易云返回的记录缺少可核对的单曲 ID、歌名或歌手');
   return tracks;
+}
+
+async function artistMatch(options,query,records,signal) {
+  const text = normalize(query);
+  const artists = rows => rows.flatMap(r=>Array.isArray(r?.artists) ? r.artists : [])
+    .filter(a=>typeof a?.id === 'string' && a.id.length <= 1024 && !/[\0\r\n]/u.test(a.id) && normalize(a.name));
+  let artist = artists(records).filter(a=>text.endsWith(' '+normalize(a.name)) || text.startsWith(normalize(a.name)+' '))
+    .sort((a,b)=>b.name.length-a.name.length)[0];
+  if (!artist) {
+    const cover = records.find(r=>normalize(r?.name).startsWith(text+'(') || normalize(r?.name).startsWith(text+' ('));
+    const hint = normalize(cover?.name).match(/[(【](?:翻自|原唱|cover)\s*[:：]?\s*([^)】]{1,60})[)】]/iu)?.[1]?.trim();
+    if (!hint) return [];
+    artist = artists(records).find(a=>normalize(a.name)===hint);
+    if (!artist) artist = artists(await ncmSongs(options,hint,signal)).find(a=>normalize(a.name)===hint);
+  }
+  if (!artist) return [];
+  const result = await runNcm(options,['artist','songs','--artistId='+artist.id,'--limit=100','--offset=0',
+    '--startTime=1','--endTime='+Date.now(),'--userInput=查询'+artist.name+'的歌曲'],signal);
+  if (Number(result?.code)!==200 || !Array.isArray(result?.data))
+    throw classifyNcmError(result?.code,String(result?.message ?? ''));
+  return matchTracks(query,ncmTracks(result.data.slice(0,100),options)
+    .filter(t=>t.artist.split(' / ').some(name=>normalize(name)===normalize(artist.name))));
 }
 
 async function qqSearch(key, query, fetchImpl, signal) {
@@ -309,10 +354,15 @@ export async function checkCatalog(provider, query, local, options, signal) {
   try {
     const remote = await remoteSearch(source, provider, keyword, options, signal);
     const count = new Set(remote.map(track => track.id)).size;
-    const matched = matchTracks(query, remote).length;
+    const matches = matchTracks(query, remote);
+    const matched = matches.length;
+    const best = matches[0];
+    const selection = best ? '。首选「'+best.title+'」 · '+best.artist+
+      (options.builtin ? '' : best.clientOnly ? '，播放权限由桌面客户端核对' : best.playable===false ? '，目录受限，可启用客户端点播' : '') : '';
     return {...result, status:count ? 'ready' : 'no_results', count, matched,
+      ...(options.builtin && best && {best:{id:best.id,title:best.title,artist:best.artist}}),
       authorized:source === 'web-index' ? null : true, searchVerified:true,
-      detail:count ? '在线检索返回 ' + count + ' 首，符合点歌歌名和歌手的有 ' + matched + ' 首'
+      detail:count ? '在线检索返回 ' + count + ' 首，符合点歌歌名和歌手的有 ' + matched + ' 首' + selection
         : '在线检索已接通。这次查询没有返回可识别的单曲，可以换一个歌名'};
   } catch (err) {
     signal?.throwIfAborted();
@@ -334,7 +384,7 @@ export async function searchCatalog(provider, query, local, options, signal) {
     signal?.throwIfAborted();
     if (!known.length) throw err;
   }
-  const tracks = new Map(known.map(t => [t.id, t]));
+  const tracks = new Map(known.map(t => [t.id, {...t, registered:true}]));
   for (const t of remote) {
     // Keep curated version/album metadata while honoring an explicit platform restriction.
     tracks.set(t.id, {...t, ...tracks.get(t.id), ...(t.playable === false ? {playable:false} : {})});

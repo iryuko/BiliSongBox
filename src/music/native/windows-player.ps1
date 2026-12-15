@@ -14,14 +14,22 @@ function Get-WinRtResult($operation, [Type]$type) {
     return $task.GetAwaiter().GetResult()
 }
 
+function Select-PlayerSession($sessions, [string]$appId) {
+    $matchesApp = @($sessions | Where-Object {
+        $source = [string]$_.SourceAppUserModelId
+        $source -eq $appId -or ($appId -in @('cloudmusic.exe','QQMusic.exe') -and
+            $source -match '^[a-z]:\\' -and ($source -split '\\')[-1] -eq $appId)
+    })
+    if ($matchesApp.Count -eq 1) { return $matchesApp[0] }
+}
+
 function Get-PlayerSession([string]$appId) {
     Add-Type -AssemblyName System.Runtime.WindowsRuntime
     $managerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]
     if (!$script:manager) {
         $script:manager = Get-WinRtResult ($managerType::RequestAsync()) $managerType
     }
-    $sessions = @($script:manager.GetSessions() | Where-Object { $_.SourceAppUserModelId -eq $appId })
-    if ($sessions.Count -eq 1) { return $sessions[0] }
+    Select-PlayerSession ($script:manager.GetSessions()) $appId
 }
 
 function Get-PlayerMedia($session) {

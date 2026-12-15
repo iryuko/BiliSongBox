@@ -10,10 +10,12 @@ const bundled = fileURLToPath(new URL('../../media/', import.meta.url));
 const extensions = new Set(['.wav', '.mp3', '.m4a', '.ogg', '.flac', '.aac', '.webm']);
 const idle = () => ({ state: 'idle', trackId: null, positionMs: 0 });
 export class LocalPlayer {
-  constructor({ musicDir, now = Date.now } = {}) {
+  constructor({ musicDir, now = Date.now, builtin = false } = {}) {
+    this.builtin = builtin;
     this.id = 'local';
     this.label = '本地曲库';
     this.searchInBackground = true;
+    this.autoSelect = true;
     this.now = now;
     this.library = new Map();
     this.snapshotValue = idle();
@@ -74,11 +76,11 @@ export class LocalPlayer {
       throw problem('缺少播放页标识', 400);
     if (this.live()) throw problem('另一个播放页正持有本机声音');
     if (this.job) {
-      this.job = null;
+      this.clearJob();
       this.snapshotValue = {
         ...this.snapshotValue,
-        state: 'unknown',
-        detail: '原播放页失联，请核对后跳过',
+        state: this.builtin ? 'error' : 'unknown',
+        detail: this.builtin ? '原播放页已断开，已跳过中断的歌曲' : '原播放页失联，请核对后跳过',
       };
     }
     this.owner = { clientId, lease: randomUUID(), at: this.now() };
@@ -106,17 +108,35 @@ export class LocalPlayer {
       durationMs: Number.isFinite(durationMs) ? Math.max(0, durationMs) : 0,
       detail: String(detail || '').slice(0, 160),
     };
-    if (state === 'ended' || state === 'error') this.job = null;
+    if (state === 'ended' || state === 'error') this.clearJob();
   }
   async play(track, { attemptId }) {
     if (!this.live()) throw Object.assign(new Error('请启用本机播放'), { code: 'PROVIDER_UNAVAILABLE' });
     if (!this.mediaPath(track.id)) throw Object.assign(new Error('本地音频已移除'), { code: 'UNPLAYABLE' });
-    this.job = { attemptId, trackId: track.id, action: 'play', url: '/media/' + track.id };
-    this.snapshotValue = { attemptId, trackId: track.id, state: 'starting', positionMs: 0 };
+    this.assign(track.id,attemptId,{fileId:track.id,source:'本地音乐'});
+  }
+  clearJob() {
+    this.stream?.controller.abort();
+    this.stream = null;
+    this.job = null;
+  }
+  assign(trackId,attemptId,{stream,fileId,durationMs,source}) {
+    if (!this.live()) throw Object.assign(new Error('播放页已断开，请重新启用播放'),{code:'UNPLAYABLE'});
+    this.clearJob();
+    if (stream) {
+      const controller=new AbortController();
+      this.stream={url:stream,attemptId,controller,signal:controller.signal};
+    }
+    const url = stream ? '/media/stream/'+attemptId : '/media/'+fileId;
+    this.job = {attemptId,trackId,action:'play',url,source,durationMs};
+    this.snapshotValue = {attemptId,trackId,state:'starting',positionMs:0};
   }
   async snapshot() {
-    if (this.job && !this.live())
-      return { ...this.snapshotValue, state: 'unknown', detail: '播放页已失联' };
+    if (this.job && !this.live()) {
+      if (!this.builtin) return { ...this.snapshotValue, state: 'unknown', detail: '播放页已失联' };
+      this.clearJob();
+      this.snapshotValue = { ...this.snapshotValue, state:'error', detail:'播放页已断开，请重新启用播放' };
+    }
     return this.snapshotValue;
   }
   async stop({ attemptId, signal }) {
@@ -129,7 +149,7 @@ export class LocalPlayer {
         await delay(60, undefined, { signal });
       }
     }
-    this.job = null;
+    this.clearJob();
     this.snapshotValue = idle();
   }
 }

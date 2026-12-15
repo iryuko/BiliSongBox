@@ -1,5 +1,5 @@
 export const statusLabel = {
-  received: '已接单', resolving: '查歌中', choice: '待选曲', ready: '已就绪', starting: '等待开播确认',
+  received: '已接单', resolving: '查歌中', choice: '待选曲', ready: '已就绪', starting: '正在点播',
   playing: '播放中', done: '已播完', skipped: '已跳过', cancelled: '已取消', failed: '失败',
 };
 
@@ -31,6 +31,8 @@ export function playbackLabel(row, target) {
   if (!row) return '当前播放';
   if (target && target.attemptId === row.attemptId) {
     if (target.state === 'paused') return target.manual ? '客户端已暂停 · 主播已确认' : '客户端已暂停';
+    if (target.estimated) return '已请求播放 · 预计进度';
+    if (target.state === 'starting' || (target.automatic && row.status === 'starting')) return '正在点播';
     if (target.manual && ['awaiting_operator','unknown'].includes(target.state)) return '等待主播核对';
     if (target.manual && target.state === 'playing' && row.status === 'playing') return '播放中 · 主播已确认';
   }
@@ -61,12 +63,3 @@ export function element(tag, className, text) {
 }
 
 export function byline(...parts) { return parts.filter(Boolean).join(' · '); }
-
-// Decorative covers are stable when songs move between the library and the queue.
-export function sleeve(title = '') {
-  const index = title === '星轨' ? 0 : title === '雨后' ? 1
-    : Array.from(title || '').reduce((sum, ch) => sum + ch.codePointAt(0), 0) % 4;
-  const cover = element('span', 'sleeve sleeve-' + index);
-  cover.setAttribute('aria-hidden', 'true');
-  return cover;
-}

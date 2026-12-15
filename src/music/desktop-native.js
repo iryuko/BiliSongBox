@@ -78,8 +78,9 @@ export function compatibleMedia(track, media) {
   if (!media || normalize(track.title) !== normalize(media.title) || !sameArtists(track.artist, media.artist)) return false;
   if (media.nativeTrackId && media.nativeTrackId !== track.id) return false;
   if (track.version && !normalize(media.title + ' ' + media.album).includes(normalize(track.version))) return false;
-  if (track.album && normalize(track.album) !== normalize(media.album)) return false;
   const hasLengths = track.durationMs > 0 && media.durationMs > 0;
+  if (track.album && normalize(track.album) !== normalize(media.album) &&
+      (normalize(media.album) || !hasLengths)) return false;
   if (hasLengths && Math.abs(track.durationMs - media.durationMs) > 2500) return false;
   return true;
 }
@@ -142,6 +143,30 @@ async function windowsNeteaseHandler(env, runFile, statFile, signal) {
 
 export function createNativeController({platform, env, runFile, windowsCall, statFile=stat, spawnClient=spawn}) {
   const worker = windowsWorker(env);
+  const outputChecks = new Map();
+  async function readOutput(id) {
+    const label = id === 'netease' ? '网易云音乐' : 'QQ 音乐';
+    if (platform !== 'win32') return {detail:label+' 由客户端输出。请在系统声音设置检查输出设备和客户端音量。'};
+    const file = path.win32.join(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+    try {
+      const helper = fileURLToPath(new URL('./native/windows-output.ps1',import.meta.url));
+      const {stdout} = await runFile(file,['-NoLogo','-NoProfile','-NonInteractive','-File',helper,id],
+        {timeout:10000,windowsHide:true,shell:false,maxBuffer:65536});
+      const rows = JSON.parse(stdout.trim());
+      if (!Array.isArray(rows)) throw offline();
+      if (!rows.length) return {detail:'未找到 '+label+' 的音频会话。请核对客户端是否已开始播放目标歌曲。'};
+      const lines = rows.sort((a,b)=>Number(b.active)-Number(a.active)).slice(0,6).map(row=>{
+        const app = row.muted || row.appVolume===0 ? '应用已静音' : '应用音量 '+row.appVolume+'%';
+        const device = row.deviceMuted || row.deviceVolume===0 ? '设备已静音' : '设备音量 '+row.deviceVolume+'%';
+        const signal = !row.active ? '会话未活动' : row.peak == null ? '无法读取电平' :
+          row.peak > 0 ? '有音频信号' : '本次采样未检测到信号';
+        return [String(row.device).slice(0,150),app,device,signal].join(' · ');
+      });
+      return {detail:label+' → '+lines.join(' / ')+'。请核对直播软件是否采集了这个应用或输出设备。'};
+    } catch {
+      return {detail:'无法读取 Windows 音频会话。请在「系统 → 声音 → 音量混合器」检查 '+label+' 的设备和音量。'};
+    }
+  }
   const call = windowsCall || worker.call;
   const windows = platform === 'win32';
   const unavailable = new Set();
@@ -154,6 +179,10 @@ export function createNativeController({platform, env, runFile, windowsCall, sta
   }
   return {
     canDispatch, canObserve,
+    output(id) {
+      if (!outputChecks.has(id)) outputChecks.set(id,readOutput(id).finally(()=>outputChecks.delete(id)));
+      return outputChecks.get(id);
+    },
     async probe(id, signal) {
       let dispatch = false, observation = false, clientDetected = null;
       const dispatchEnabled = canDispatch(id), observationEnabled = canObserve();
@@ -182,9 +211,10 @@ export function createNativeController({platform, env, runFile, windowsCall, sta
       const target = !dispatchEnabled ? '轮到后由主播在原客户端点播'
         : !dispatch ? '尚未检测到客户端点播入口，可手动打开歌曲'
         : id === 'netease' ? '已检测到网易云客户端的点播协议' : '已找到 QQ 音乐的搜索控件，轮到时会核对目标行和播放按钮';
-      const feedback = unavailable.has(id) ? 'Windows 媒体助手暂不可用，请在点歌台手动确认实播和结束'
-        : observation ? '已发现目标 Windows 媒体会话，播放时再核对曲目信息与进度'
-        : observationEnabled ? '尚未发现目标媒体会话，由主播确认实播' : '由主播核对实播、停声与结束';
+      const feedback = observation ? '已发现目标 Windows 媒体会话，播放时再核对曲目信息与进度'
+        : !dispatchEnabled ? '由主播核对实播、停声与结束'
+        : (unavailable.has(id) ? 'Windows 媒体助手暂不可用。' : observationEnabled ? '尚未发现目标媒体会话。' : '') +
+          '点播成功后若缺少实时进度，将按已知时长估算接歌时间';
       return {clientDetected, dispatchEnabled, observationEnabled, nativeDispatch:dispatch, nativeObservation:observation,
         dispatchSupported:windows || (platform === 'darwin' && id === 'netease'), observationSupported:windows,
         detail:target + '。' + feedback};
@@ -219,7 +249,11 @@ export function createNativeController({platform, env, runFile, windowsCall, sta
       if (!canObserve() || unavailable.has(id)) return null;
       const source = appId(id);
       const value = await call('read', {appId:source, includeQqId:id === 'qqmusic' && env.BILISONGBOX_QQ_UIA === '1'}, signal);
-      return typeof value?.appId === 'string' && normalize(value.appId) === normalize(source) ? value : null;
+      if (typeof value?.appId !== 'string') return null;
+      const actual = normalize(value.appId);
+      const byPath = ['cloudmusic.exe','qqmusic.exe'].includes(normalize(source)) &&
+        /^[a-z]:\\/u.test(actual) && path.win32.basename(actual) === normalize(source);
+      return actual === normalize(source) || byPath ? value : null;
     },
     async pause(id, track, signal, identity) {
       const res = await call('pause', {appId:appId(id),title:track.title,artist:track.artist,

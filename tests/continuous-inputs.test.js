@@ -82,7 +82,8 @@ test('缺失的设置只影响对应来源，也不会从旧的验证记录重�
   await manager.configure({ logPath, roomId });
   assert.equal(manager.coverage(roomId), null, '开着文件且未见弹幕时不应压制网页来源');
   await appendFile(logPath, line(record('one', '甲'), record('other', '乙', { roomId: '202' })));
-  await until(() => names().length === 1);
+  // #poll publishes live coverage after rechecking the file binding asynchronously.
+  await until(() => names().length === 1 && manager.coverage(roomId) === 'logtail');
   assert.deepEqual(names(), ['甲']);
   assert.equal(manager.coverage(roomId), 'logtail');
 });

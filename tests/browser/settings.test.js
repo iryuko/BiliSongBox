@@ -57,7 +57,7 @@ test('首页可连接直播间、保存音乐平台并测试，主播调整待�
   let premature=false;
   const beforeSave=req=>{if(req.url().endsWith('/connections/netease/test'))premature=true;};
   page.on('request',beforeSave);
-  await page.getByRole('button',{name:'测试查歌与客户端'}).click();
+  await page.getByRole('button',{name:'测试查歌与音源'}).click();
   await page.waitForFunction(()=>!document.querySelector('#test-music-form button').disabled);
   page.off('request',beforeSave);
   assert.equal(premature,false,'未保存的新密钥不能误用旧配置查歌');
@@ -90,7 +90,7 @@ test('首页可连接直播间、保存音乐平台并测试，主播调整待�
   assert.ok(noCli.ok());
   await page.locator('#test-provider').selectOption('qqmusic');
   const checked=page.waitForResponse(r=>r.url().endsWith('/connections/qqmusic/test'));
-  await page.getByRole('button',{name:'测试查歌与客户端'}).click();
+  await page.getByRole('button',{name:'测试查歌与音源'}).click();
   assert.equal((await (await checked).json()).catalog.status,'not_configured');
   await page.locator('#music-test-result').filter({hasText:'尚未连接在线目录'}).waitFor({timeout:4000});
   assert.match(await page.locator('#music-test-result').innerText(),/不会播放/);

@@ -1,4 +1,4 @@
-import { byline, element, officialHref, providerLabel, sleeve } from './view.js';
+import { byline, element, officialHref, providerLabel } from './view.js';
 
 const id = (name) => document.getElementById(name);
 const isDesktop = (provider) => provider === 'netease' || provider === 'qqmusic';
@@ -114,7 +114,7 @@ export class Catalog {
       if (line) info.append(element('small', '', line));
       const arrow = element('em', '', '↖');
       arrow.setAttribute('aria-hidden', 'true');
-      button.append(sleeve(track.title), info, arrow);
+      button.append(info, arrow);
       button.addEventListener('click', () => {
         this.fillQuery([track.title, track.artist].filter(Boolean).join(' '));
       });

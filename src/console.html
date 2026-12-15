@@ -67,17 +67,21 @@
           <h2 id="playing-title">等待播放</h2>
           <p id="playing-artist">正在读取播放状态…</p>
           <div class="playback-controls">
-            <button class="button outline" id="enable-audio" type="button" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#speaker"></use></svg><span id="audio-caption">启用本机播放</span></button>
+            <button class="button outline" id="enable-audio" type="button" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#speaker"></use></svg><span id="audio-caption">启用播放</span></button>
+            <button class="button outline" id="toggle-track" type="button" hidden>暂停播放</button>
             <button class="button outline" id="dispatch-toggle" type="button" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#pause"></use></svg><span id="dispatch-caption">暂停派歌</span></button>
             <button class="button outline" id="skip" type="button" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#skip"></use></svg>切歌</button>
+            <button type="button" class="button outline" id="check-output" hidden>检测输出</button>
           </div>
-          <p id="audio-note" class="playback-note">启用后，本地歌曲将在此标签页播放</p>
-          <div id="progress" class="progress" hidden><progress id="song-progress" value="0" max="1" aria-label="本机播放进度"></progress><span id="progress-time"></span></div>
+          <p id="audio-note" class="playback-note">点击一次启用播放，保持此标签页打开即可自动连播</p>
+          <div id="progress" class="progress" hidden><progress id="song-progress" value="0" max="1" aria-label="歌曲进度"></progress><span id="progress-time"></span></div>
         </div>
       </section>
       <div class="workbench">
         <div class="primary-column">
           <p id="pause-reason" class="notice warning" hidden></p>
+          <p id="last-failure" class="notice warning" role="status" hidden></p>
+          <p id="output-result" class="notice" role="status" hidden></p>
           <section id="desktop-target" class="panel manual-target" aria-labelledby="desktop-target-heading" hidden>
             <div class="panel-head"><h2 id="desktop-target-heading">客户端播放确认</h2><span class="tag caution">人工确认</span></div>
             <strong id="desktop-title"></strong>
@@ -116,7 +120,7 @@
             </form>
           </section>
           <details class="panel library-panel">
-            <summary><span class="record" aria-hidden="true"></span><strong id="library-heading">曲库</strong><span id="library-count" class="small-meta"></span><span class="chevron" aria-hidden="true"></span></summary>
+            <summary><strong id="library-heading">曲库</strong><span id="library-count" class="small-meta"></span><span class="chevron" aria-hidden="true"></span></summary>
             <p id="library-note" class="muted"></p>
             <div id="catalog-tracks" class="track-list"></div>
             <div id="desktop-library" hidden>
@@ -151,7 +155,7 @@
             </form>
           </section>
           <section class="panel"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#message"></use></svg>从直播间网页接收</h2><span class="tag" id="browser-status"></span></div>
-            <p class="muted">适合在 Mac 上试用。让 Chrome 或 Edge 保持直播间标签页打开，观众发来的「点歌 歌名 歌手」会自动进入队列。歌手可省略。</p>
+            <p class="muted">让 Chrome 或 Edge 保持直播间标签页打开，观众发来的「点歌 歌名 歌手」会自动进入队列。歌手可省略。</p>
             <details id="extension-install" class="instructions"><summary>首次使用，安装浏览器扩展</summary>
               <ol><li>在 Chrome 打开 <code>chrome://extensions</code>，或在 Edge 打开 <code>edge://extensions</code>。</li>
               <li>启用「开发者模式」，点「加载已解压的扩展程序」，选择本项目的 <code>browser-extension</code> 文件夹。<button type="button" class="button small outline" id="copy-extension-path">复制文件夹路径</button></li>
@@ -179,14 +183,32 @@
             </form><div id="official-diagnostics" class="source-diagnostics"></div>
           </details>
         </div>
+        <div class="settings-right">
         <section class="panel"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#signal"></use></svg>弹幕接收状态</h2></div><div id="source-brief"></div>
           <p class="field-note">已配置的来源会同时监听。可以随时在点歌台用「主播加歌」排进同一条队列。</p>
         </section>
+        <section class="panel">
+          <div class="panel-head"><h2><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#screen"></use></svg>观众点歌单</h2>
+            <a class="text-link" id="overlay-preview" target="_blank" rel="noopener" href="/overlay">预览 ↗</a>
+          </div>
+          <p class="muted">把地址添加到 OBS 的「浏览器」来源，观众就能在直播画面看到滚动歌单。<span id="overlay-sound">音乐请采集点歌台所在浏览器。</span></p>
+          <div class="form-stack">
+            <div class="overlay-sizing">
+              <label>宽度（像素）<input id="overlay-width" type="number" min="280" max="800" value="420"></label>
+              <label>显示行数<input id="overlay-rows" type="number" min="1" max="10" value="4"></label>
+              <label>滚动速度<select id="overlay-speed"><option value="6">慢</option><option value="4" selected>适中</option><option value="2">快</option></select></label>
+            </div>
+            <label for="overlay-url">浏览器源地址</label>
+            <div class="field-row"><input id="overlay-url" readonly><button id="copy-overlay" type="button" class="button outline">复制地址</button></div>
+            <p class="field-note" id="overlay-size"></p>
+          </div>
+        </section>
+        </div>
       </div>
       <div id="music-pane" class="settings-grid" hidden>
         <div class="settings-right">
           <section class="panel music-card" data-music="netease"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#music"></use></svg>网易云音乐</h2><span class="tag" id="netease-badge"></span></div>
-            <p class="muted">在网易云客户端登录自己的账号。首次连接时，在下方配置网易云开放平台凭据、完成目录授权，然后测试一首歌。</p>
+            <p class="muted">首次连接时配置下方凭据，完成目录授权，再测试查歌。<span id="netease-play-note">点歌台直接播放网易云提供的公开音频。部分单曲仅能查到歌名。</span></p>
             <details class="instructions" id="netease-key-details"><summary>配置网易云开放平台凭据</summary>
               <p>在「应用管理 → 云音乐CLI」右侧点「进入应用详情」，将 AppID 和 PrivateKey 分别复制到下方。首次使用时先点「初始化应用」。<a href="https://developer.music.163.com/st/developer/controlCenter/appManage" class="text-link" target="_blank" rel="noopener noreferrer">打开应用管理 ↗</a> · <a href="https://developer.music.163.com/st/developer/apply/account?type=INDIVIDUAL" class="text-link" target="_blank" rel="noopener noreferrer">首次入驻 ↗</a></p>
               <p id="netease-login-error" class="notice warning" role="status" hidden></p>
@@ -201,14 +223,14 @@
               <div class="button-row wrap"><button class="button outline small" id="netease-login" type="button">网易云目录授权</button><a class="text-link" id="netease-authorize-link" hidden target="_blank" rel="noopener noreferrer">打开网易云授权页 ↗</a></div>
               <div id="netease-qr" hidden>
                 <img id="netease-qr-image" width="216" height="216" alt="网易云音乐登录授权二维码">
-                <p class="field-note">用手机网易云音乐 App 的「扫一扫」扫描并确认，再点下方「测试查歌与客户端」。二维码过期时，重新点「网易云目录授权」。</p>
+                <p class="field-note">用手机网易云音乐 App 的「扫一扫」扫描并确认，再测试查歌。二维码过期时，重新点「网易云目录授权」。</p>
               </div>
               <label class="check-field"><input id="netease-dispatch" type="checkbox">轮到队首时调用网易云客户端播放</label>
               <button type="submit" id="save-netease" class="button primary">保存并使用网易云点歌</button>
             </form><div id="netease-connection" class="connection-result" aria-live="polite"></div>
           </section>
           <section class="panel music-card" data-music="qqmusic"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#music"></use></svg>QQ 音乐</h2><span class="tag" id="qqmusic-badge"></span></div>
-            <p class="muted">在 QQ 音乐客户端登录。将腾讯为本人签发的查询 Key 填入下方，即可按弹幕中的歌名查找曲目。<a href="https://y.qq.com/n/ryqq_v2/qqmusic_skills" class="text-link" target="_blank" rel="noopener noreferrer">获取腾讯音乐查询 Key ↗</a></p>
+            <p class="muted">输入腾讯签发的查询 Key。<span id="qq-play-note">此接口只提供歌曲信息，内置播放器会查找网易云或本地的同名同歌手版本。</span><a href="https://y.qq.com/n/ryqq_v2/qqmusic_skills" class="text-link" target="_blank" rel="noopener noreferrer">获取腾讯音乐查询 Key ↗</a></p>
             <form id="qqmusic-form" class="form-stack"><label for="qq-key">QQ 音乐查询 Key</label><input id="qq-key" type="password" placeholder="填入本人申请的 Key" autocomplete="off">
               <label class="check-field"><input id="qqmusic-dispatch" type="checkbox">轮到队首时调用 Windows 的 QQ 音乐客户端</label>
               <button type="submit" id="save-qqmusic" class="button primary">保存并使用 QQ 音乐点歌</button>
@@ -219,12 +241,16 @@
           <form id="test-music-form" class="form-stack">
             <label for="test-provider">音乐平台</label><select id="test-provider"><option value="netease">网易云音乐</option><option value="qqmusic">QQ 音乐</option></select>
             <label for="test-query">歌名，可加歌手</label><input id="test-query" value="晴天 周杰伦" maxlength="180" required>
-            <button type="submit" class="button outline">测试查歌与客户端</button>
+            <div class="button-row">
+              <button id="test-song" type="submit" class="button outline">测试查歌与音源</button>
+              <button type="button" class="button outline" id="test-output">检测输出</button>
+            </div>
+            <p class="field-note" id="test-output-result" role="status" hidden></p>
           </form><p class="field-note connection-result" id="music-test-result" aria-live="polite">检测使用已保存的连接，不会播放歌曲。</p>
         </section>
         <section class="panel"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#order"></use></svg>查歌顺序</h2></div><form id="default-form" class="form-stack">
           <label for="default-provider">优先检索的音乐平台</label><select id="default-provider"></select><button type="submit" class="button outline">保存查歌顺序</button>
-        </form><p class="field-note connection-result">观众发「点歌 歌名」即可，可加歌手。音乐平台没有匹配版本时，自动查找本机歌曲。</p></section></div>
+        </form><p id="builtin-hint" class="field-note connection-result" hidden>遇到平台不提供音频的歌，可将获准使用的音频按「歌名 - 歌手.mp3」放入点歌机的 media 文件夹，重启后自动匹配。</p><p class="field-note connection-result">观众发「点歌 歌名」即可，可加歌手。音乐平台没有匹配版本时，自动查找本机歌曲。</p></section></div>
       </div>
     </section>
   </main>

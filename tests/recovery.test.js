@@ -106,7 +106,7 @@ test('崩溃在队列提交与客户端派发之间，只重试已证实未发�
 
 test('正式 HTTP 入口先登记网易云与 QQ 曲目，按序人工回报且不会控制真实客户端', async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'songbox-platforms-'));
-  const app = await createSongBox({ profile: 'live', env: {}, dataDir: dir, intervalMs: 20 });
+  const app = await createSongBox({ profile: 'live', env: {BILISONGBOX_PLAYER:'desktop'}, dataDir: dir, intervalMs: 20 });
   t.after(async () => {
     await app.close();
     rmSync(dir, { recursive: true, force: true });
@@ -162,7 +162,7 @@ test('正式 HTTP 入口先登记网易云与 QQ 曲目，按序人工回报且�
 
 test('旧客户端占用时可核对旧尝试停声，再按原排号派发新曲', async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'songbox-orphan-'));
-  const app = await createSongBox({ profile: 'live', dataDir: dir, env: {}, intervalMs: 25 });
+  const app = await createSongBox({ profile: 'live', dataDir: dir, env: {BILISONGBOX_PLAYER:'desktop'}, intervalMs: 25 });
   t.after(async () => {
     await app.close();
     rmSync(dir, { recursive: true, force: true });

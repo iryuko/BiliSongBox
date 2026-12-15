@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import metadata from '../package.json' with { type: 'json' };
 import { QueueEngine, problem } from './core/queue.js';
 import { LocalPlayer } from './music/local.js';
+import { builtinProviders, sendAudio } from './music/builtin.js';
 import { SourceManager } from './sources.js';
 import { Connections, inputSettings, omitLiveRoomEnvironment } from './connections.js';
 import { BrowserRoom } from './browser-room.js';
@@ -49,16 +50,16 @@ export async function createSongBox(options = {}) {
   }
   let engine;
   try {
-    const local = new LocalPlayer({ musicDir: options.musicDir || env.BILISONGBOX_MUSIC_DIR });
-    const desktop =
-      options.desktopProviders ??
-      (profile === 'test'
-        ? []
-        : (await import('./music/desktop.js')).createDesktopProviders({ dataDir, env }));
+    const builtin = !options.desktopProviders && env.BILISONGBOX_PLAYER !== 'desktop';
+    const local = new LocalPlayer({ musicDir: options.musicDir || env.BILISONGBOX_MUSIC_DIR, builtin });
+    const config = {dataDir,env,...(options.runFile && {runFile:options.runFile}),
+      ...(options.fetchImpl && {fetchImpl:options.fetchImpl})};
+    const desktop = options.desktopProviders ?? (profile === 'test' ? [] : builtin ?
+      builtinProviders(config,local) : (await import('./music/desktop.js')).createDesktopProviders(config));
     const providers = [local, ...desktop];
     engine = new QueueEngine({
       dbPath: path.join(dataDir, 'queue.sqlite'),
-      providers,
+      providers, builtin,
       intervalMs: options.intervalMs || 500,
     });
     if (!engine.settings.roomId && env.BILI_ROOM_ID)
@@ -162,6 +163,7 @@ function makeService({ engine, local, providers, options, guard, profile, env })
     const pending = current && engine.providers.get(current.provider)?.pending?.();
     return {
       profile,
+      version:metadata.version,
       revision,
       settings: publicSettings(),
       source: sources.view(),
@@ -169,6 +171,7 @@ function makeService({ engine, local, providers, options, guard, profile, env })
       extensionDirectory: path.join(root,'browser-extension'),
       connections: connections.view(),
       music: {
+        builtin:engine.builtin,
         defaultProvider: engine.settings.defaultProvider,
         providers: providers.map(providerView),
         localTracks: local.listTracks(),
@@ -222,7 +225,6 @@ function makeService({ engine, local, providers, options, guard, profile, env })
       playing: summary(now) || null,
       queue: rows
         .filter((r) => r !== now)
-        .slice(0, 15)
         .map(summary),
       revision,
     });
@@ -246,6 +248,7 @@ function makeService({ engine, local, providers, options, guard, profile, env })
     next();
   });
   app.use(express.json({ limit: '32kb', strict: true }));
+  app.get('/media/stream/:attemptId',(req,res)=>sendAudio(req,res,local,options.fetchImpl));
   app.get('/media/:id', (req, res) => {
     const file = local.mediaPath(req.params.id);
     if (!file) throw problem('音频文件不存在', 404);
@@ -274,6 +277,11 @@ function makeService({ engine, local, providers, options, guard, profile, env })
     }
     if (issue) throw issue;
     res.json({tracks:[]});
+  });
+  app.post('/api/v1/music/:provider/output', async (req,res) => {
+    const p = selectProvider(req.params.provider);
+    if (!p.output) throw problem('仅音乐客户端支持此检测',400);
+    res.json(await p.output());
   });
   app.get('/api/v1/music/:provider/catalog', (req, res) => {
     const p = selectProvider(req.params.provider);
@@ -441,6 +449,8 @@ function makeService({ engine, local, providers, options, guard, profile, env })
   );
   app.post('/api/v1/local/claim', (req, res) => {
     const result = local.claim(req.body.clientId);
+    for (const provider of providers) if (provider===local || provider.builtin)
+      engine.holds.delete('play:'+provider.id);
     engine.holds.delete('local');
     engine.changed();
     res.json(result);
@@ -524,6 +534,7 @@ function makeService({ engine, local, providers, options, guard, profile, env })
       if (closed) return;
       closed = true;
       clearInterval(healthTimer);
+      local.clearJob();
       for (const peer of ws.clients) peer.terminate();
       ws.close();
       const draining = server.listening

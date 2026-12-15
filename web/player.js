@@ -16,16 +16,31 @@ export class LocalOutput {
     this.status = '';
     audio.loop = false;
     audio.addEventListener('playing', () => {
-      if (this.active && !this.active.done && !audio.paused) this.active.started = true;
+      if (this.active && !this.active.done && !audio.paused) {
+        this.active.started = true;
+        this.active.progressAt = this.now();
+        this.onChange();
+      }
     });
     audio.addEventListener('ended', () => {
       if (audio.ended) this.finish('ended');
     });
     audio.addEventListener('pause', () => {
-      if (audio.paused && !audio.ended && this.active?.started) this.finish('paused');
+      if (audio.paused && !audio.ended && this.active?.started && !this.active.done) {
+        this.queueReport(this.active,'paused');
+        this.onChange();
+      }
+    });
+    audio.addEventListener('loadedmetadata', () => {
+      const job=this.active;
+      if (!job || job.done || !job.durationMs || !Number.isFinite(audio.duration)) return;
+      if (audio.duration*1000 < job.durationMs-4500) {
+        this.finish('error','音频比目录时长短，可能为试听片段，已跳过');
+        audio.pause();
+      }
     });
     audio.addEventListener('error', () => {
-      if (audio.error) this.finish('error', audio.error.message || '浏览器无法读取此音频文件');
+      if (audio.error) this.finish('error', '音频加载失败，已跳过该曲');
     });
   }
 
@@ -48,7 +63,7 @@ export class LocalOutput {
       if (!lease) throw new Error('服务未返回播放授权');
       this.lease = lease;
       this.lastPollAt = this.now();
-      this.status = '本地曲目从这个标签页输出。';
+      this.status = '声音从此标签页输出，请保持页面打开。';
     } catch (error) {
       if (this.generation !== generation) return;
       this.status = error.name === 'NotAllowedError' ? '浏览器未放行音频。请允许声音，再点启用。' : error.message;
@@ -87,6 +102,16 @@ export class LocalOutput {
       if (this.lease !== lease) return;
       this.lastPollAt = sentAt;
       if (job) this.applyJob(job);
+      const track=this.active;
+      if (track && !track.done && (!track.started || !this.audio.paused)) {
+        if (this.audio.currentTime>0 && this.audio.currentTime!==track.position) {
+          track.position=this.audio.currentTime;
+          track.progressAt=this.now();
+        } else if (this.now()-track.progressAt > (track.started?18000:8000)) {
+          this.finish('error','音频长时间没有进度，已跳过');
+          this.audio.pause();
+        }
+      }
       if (this.active?.started && !this.active.done && !this.audio.paused && this.audio.currentTime > 0) {
         this.queueReport(this.active, 'playing');
       }
@@ -128,7 +153,7 @@ export class LocalOutput {
     this.audio.pause();
     // A newer server assignment fences any late event from the old attempt.
     this.reports = this.reports.filter((event) => event.attemptId === job.attemptId);
-    const active = this.active = { ...job, started: false, done: false };
+    const active = this.active = { ...job, started: false, done: false, progressAt:this.now() };
     try {
       const origin = globalThis.location?.origin ?? 'http://localhost';
       if (new URL(job.url, origin).origin !== origin) throw new Error('本地曲目地址必须来自本机服务');

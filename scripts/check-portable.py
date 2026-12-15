@@ -72,6 +72,9 @@ def check_run(stage, port, log, expected=None):
                     with client.open(root + "/assets/art/" + name + ".webp") as response:
                         assert response.read(12)[8:] == b"WEBP", name
             state = json.load(client.open(root + "/api/v1/state"))
+            assert state["music"]["builtin"] and state["version"] == health["version"]
+            assert state["desktopTarget"] is None
+            assert "观众点歌单" in client.open(root + "/console").read().decode()
             tracks = {row["title"]: row for row in state["music"]["localTracks"]}
             assert {"星轨", "雨后"} <= tracks.keys()
             assert client.open(root + "/media/" + tracks["星轨"]["id"]).read(4) == b"RIFF"

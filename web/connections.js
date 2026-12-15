@@ -106,7 +106,8 @@ export class ConnectionPanel {
     },result=>result.detail);
     for (const key of ['netease','qqmusic']) {
       onForm(key+'-form',async()=>{
-        const body={useAsDefault:true,dispatchEnabled:id(key+'-dispatch').checked};
+        const body={useAsDefault:true};
+        if(!stateOf()?.music.builtin) body.dispatchEnabled=id(key+'-dispatch').checked;
         if (key==='netease') body.useCatalog=id('netease-catalog').checked;
         if (key==='qqmusic'&&id('qq-key').value.trim()) body.apiKey=id('qq-key').value.trim();
         const result=await api('/connections/'+key,body,14000);
@@ -199,6 +200,15 @@ export class ConnectionPanel {
       diagnostics(id('official-diagnostics'),channels.openlive,'openlive',this.diagnose);
       this.lastSource=snapshot;
     }
+    const builtin=s.music.builtin;
+    id('test-song').textContent=builtin?'测试查歌与音源':'测试查歌与客户端';
+    id('test-output').hidden=!!builtin;
+    id('builtin-hint').hidden=!builtin;
+    writeResult(id('overlay-sound'),builtin?'音乐请采集点歌台所在浏览器。':'音乐请采集音乐客户端。');
+    if(!builtin){
+      writeResult(id('netease-play-note'),'请在网易云客户端登录自己的账号。');
+      writeResult(id('qq-play-note'),'请在 QQ 音乐客户端登录自己的账号。');
+    }
     field('netease-catalog',cfg.netease.useCatalog);
     for(const key of ['netease','qqmusic']){
       const card=document.querySelector('[data-music="'+key+'"]');
@@ -207,7 +217,8 @@ export class ConnectionPanel {
       if(!p) continue;
       const settings=cfg[key];
       field(key+'-dispatch',settings.dispatchEnabled || (settings.canDispatch && !settings.dispatchConfigured));
-      id(key+'-dispatch').disabled=!settings.canDispatch;
+      id(key+'-dispatch').disabled=!!builtin || !settings.canDispatch;
+      id(key+'-dispatch').closest('label').hidden=!!builtin;
       const b=id(key+'-badge');
       b.className='tag '+(s.settings.defaultProvider===key?'good':'');
       b.textContent=s.settings.defaultProvider===key?'当前默认音源':'可选择';
@@ -223,7 +234,7 @@ export class ConnectionPanel {
       const native=p.nativeDispatch?'已检测到客户端点播入口':!settings.canDispatch?'当前系统需在客户端手动播放'
         :p.clientDetected?'已检测到客户端'+(settings.dispatchEnabled?'，点播入口待确认':'，自动点播尚未启用')
         :settings.dispatchEnabled?'已启用自动点播，等待检测客户端':'自动点播尚未启用';
-      writeResult(id(key+'-connection'), '曲目检索 · '+catalog+'。客户端 · '+native+'。'+(p.playbackConfirmed?'已核对本次实际播放。':p.nativeObservation?'已发现系统媒体会话。':''));
+      writeResult(id(key+'-connection'),builtin ? '曲目检索 · '+catalog+'。播放方式 · 点歌台内置播放器。' : '曲目检索 · '+catalog+'。客户端 · '+native+'。'+(p.playbackConfirmed?'已核对本次实际播放。':p.nativeObservation?'已发现系统媒体会话。':''));
     }
     const test=s.music.providers.find(p=>p.id===id('test-provider').value)?.test;
     writeResult(id('music-test-result'),test ? '「'+test.query+'」 '+(test.catalog.detail || '')+

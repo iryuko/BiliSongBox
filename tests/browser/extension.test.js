@@ -10,6 +10,79 @@ import { createSongBox } from '../../src/app.js';
 
 const extension = fileURLToPath(new URL('../../browser-extension', import.meta.url));
 
+test('用点歌台打开直播间时先报到，慢页面和双端刷新后可查出配对失效并恢复', {timeout:35000}, async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'songbox-handshake-'));
+  const service=await createSongBox({profile:'test',env:{BILI_ROOM_ID:'1001'},dataDir:dir});
+  service.engine.pause();
+  const blocking=Promise.withResolvers();
+  let browser;
+  t.after(async()=>{
+    blocking.resolve();
+    await browser?.close();
+    await service.close();
+    await rm(dir,{recursive:true,force:true});
+  });
+  const origin='http://127.0.0.1:'+await service.listen(0);
+  browser=await chromium.launchPersistentContext(path.join(dir,'browser'),{
+    channel:'chromium',headless:true,
+    args:['--disable-extensions-except='+extension,'--load-extension='+extension],
+  });
+  await browser.route('https://live.bilibili.com/**',async route=>{
+    if (route.request().url().endsWith('slow.js')) {
+      await blocking.promise;
+      return route.fulfill({contentType:'text/javascript',body:''});
+    }
+    return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="UTF-8">'+
+      '<div id="chat-items"><div class="danmaku-item" data-danmaku="点歌 历史歌曲"></div></div>'+
+      '<script src="/slow.js"></script><script>document.getElementById("chat-items").insertAdjacentHTML("beforeend",'+
+      "'<div class=\"danmaku-item\" data-danmaku=\"点歌 加载中的历史\"></div>')</script>"});
+  });
+  const op=await browser.newPage();
+  op.setDefaultTimeout(5200);
+  const state=async()=> (await op.request.get(origin+'/api/v1/state')).json();
+  await op.goto(origin+'/console#bilibili');
+  await op.locator('#service-status.online').waitFor();
+  const pair=async()=>{
+    const paired=op.waitForResponse(r=>r.url().endsWith('/browser/pair'));
+    await op.locator('#pair-browser').click();
+    assert.ok((await paired).ok());
+    await op.locator('#feedback').filter({hasText:'浏览器已配对'}).waitFor();
+  };
+  await pair();
+  const opened=browser.waitForEvent('page');
+  await op.locator('#open-room').click();
+  const live=await opened;
+  await live.waitForURL('https://live.bilibili.com/1001',{waitUntil:'commit',timeout:4500});
+  await delay(1100);
+  assert.equal((await state()).browser.status,'page-connected');
+  assert.equal((await state()).browser.panelReady,false);
+  assert.equal(await live.evaluate(()=>document.readyState),'loading');
+  const diagnose=async pattern=>{
+    await op.getByRole('button',{name:'检查网页连接'}).click();
+    await op.locator('#songbox-diagnostic').filter({hasText:pattern}).waitFor();
+  };
+  await diagnose(/页面.*加载/);
+  blocking.resolve();
+  await op.locator('#browser-status').filter({hasText:'正在监听'}).waitFor();
+  await Promise.all([op.reload(),live.reload()]);
+  await op.locator('#browser-status').filter({hasText:'正在监听'}).waitFor();
+  await diagnose(/已接通/);
+  assert.deepEqual((await state()).queue,[]);
+  // A different browser has replaced the server token while the extension kept its old one.
+  const stale=await op.request.post(origin+'/api/v1/browser/pair',{headers:{'X-Songbox-Request':'1'},data:{}});
+  assert.equal(stale.status(),200);
+  await op.locator('#browser-status').filter({hasText:'等待打开房间'}).waitFor();
+  await diagnose(/配对.*失效/);
+  assert.ok(!(await op.locator('#songbox-diagnostic').innerText()).includes((await stale.json()).token));
+  await pair();
+  await op.locator('#browser-status').filter({hasText:'正在监听'}).waitFor({timeout:8000});
+  await diagnose(/已接通/);
+  await live.evaluate(()=>document.querySelector('#chat-items').insertAdjacentHTML('beforeend',
+    '<div class="danmaku-item" data-danmaku="点歌 雨后 SongBox"></div>'));
+  await op.locator('#browser-status').filter({hasText:'上一条已入队'}).waitFor();
+  assert.deepEqual((await state()).queue.map(r=>r.query),['雨后 SongBox']);
+});
+
 test('真实 MV3 扩展在本机配对，只把目标直播间页面的新弹幕送入正式接口', { timeout: 45_000 }, async (t) => {
   await access(path.join(extension, 'manifest.json'));
   const dir = await mkdtemp(path.join(tmpdir(), 'songbox-extension-'));

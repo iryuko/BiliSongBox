@@ -11,7 +11,7 @@
     page.batch = null;
   }
   function message(page, fields) {
-    return chrome.runtime.sendMessage({ type: 'room', canonicalRoomId: page.canonicalRoomId, body: {
+    return chrome.runtime.sendMessage({ type: 'room', loading: document.readyState === 'loading', canonicalRoomId: page.canonicalRoomId, body: {
       roomId: page.roomId, sessionId: page.sessionId, panelReady: page.panelReady, lease: page.lease, ...fields,
     } });
   }
@@ -160,8 +160,11 @@
     const roomId = currentRoom();
     if (current && current.roomId === roomId && current.panel?.ownerDocument === document &&
         current.panel.isConnected && current.panel.matches(panelSelector)) return;
-    const directPanel = roomId && document.querySelector(panelSelector);
-    const embedded = roomId && !directPanel ? playerFrame() : null;
+    // Report the room at document_start, even if a parser-blocking script
+    // stalls. Never treat messages in the initial HTML as new orders.
+    const parsed = document.readyState !== 'loading';
+    const directPanel = parsed && roomId && document.querySelector(panelSelector);
+    const embedded = parsed && roomId && !directPanel ? playerFrame() : null;
     const canonicalRoomId = embedded?.roomId || null;
     if (current?.roomId !== roomId || (current && current.canonicalRoomId !== canonicalRoomId)) {
       if (current) leave(current);
@@ -183,10 +186,16 @@
     const panel = directPanel || embedded?.doc.querySelector(panelSelector) || null;
     if (panel !== current.panel) bind(current, panel);
   }
-  new MutationObserver(inspect).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+  function watchRoom() {
+    new MutationObserver(inspect).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+    inspect();
+  }
+  if (document.readyState === 'loading') {
+    inspect();
+    document.addEventListener('DOMContentLoaded', watchRoom, {once:true});
+  } else watchRoom();
   document.addEventListener('load', (event) => { if (event.target instanceof HTMLIFrameElement) inspect(); }, true);
   window.addEventListener('pagehide', () => { if (current) leave(current); current = null; });
   window.addEventListener('pageshow', inspect);
-  inspect();
   setInterval(() => { inspect(); if (current) void send(current); }, 3000);
 })();

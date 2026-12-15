@@ -5,7 +5,7 @@ import { Catalog } from './catalog.js';
 import { ConnectionPanel } from './connections.js';
 import {
   allowedDesktopReports, byline, element, officialHref, playbackLabel, providerLabel,
-  reactToRequests, sleeve, statusLabel, waitingRows,
+  reactToRequests, statusLabel, waitingRows,
 } from './view.js';
 
 const id = (name) => document.getElementById(name);
@@ -121,6 +121,7 @@ function renderService(error) {
   badge.classList.toggle('online', online);
   badge.classList.toggle('offline', !online);
   badge.lastElementChild.textContent = online ? '本机在线' : '服务断开';
+  badge.dataset.version = online && state?.version ? 'v'+state.version : '';
   const warning = id('network-warning');
   warning.hidden = online;
   if (!online) {
@@ -162,6 +163,11 @@ function renderState() {
   id('playing-artist').textContent = now ? byline(now.artist, platform(now.provider), now.requestedBy && now.requestedBy + ' 点歌', '#' + now.seq)
     : next ? '下一首　' + byline(next.title || next.query, next.artist) : '点一首歌，或等待观众发来点歌弹幕';
   const received = reactToRequests(state);
+  const last = state.recent?.[0];
+  const notice = id('last-failure');
+  notice.hidden = !state.music.builtin || last?.status !== 'failed';
+  const message = notice.hidden ? '' : '已跳过「'+byline(last.title || last.query, last.artist)+'」。'+last.reason;
+  if (notice.textContent !== message) notice.textContent = message;
   id('pause-reason').hidden = !state.paused;
   id('pause-reason').textContent = state.paused ? state.pauseReason || '派歌已暂停。' : '';
   id('dispatch-toggle').querySelector('use').setAttribute('href', state.paused ? '/assets/icons.svg#play' : '/assets/icons.svg#pause');
@@ -194,11 +200,12 @@ function clockTime(seconds) {
 
 function renderAudio({ received } = {}) {
   const button = id('enable-audio');
-  const showLocal = !state || output.enabled || state.music.localTracks.length > 0 || state.queue.some(row=>row.provider==='local');
-  button.hidden = !showLocal;
+  const builtin=!!state?.music.builtin;
+  const showLocal = builtin || !state || output.enabled || state.music.localTracks.length > 0 || state.queue.some(row=>row.provider==='local');
+  button.hidden = !showLocal || (builtin && output.enabled);
   disable(button, !online || output.enabled || output.activating);
-  id('audio-caption').textContent = output.enabled ? '本机播放已启用' : output.activating ? '正在启用…' : '启用本机播放';
-  id('audio-note').textContent = output.status || '启用后，本地歌曲将在此标签页播放';
+  id('audio-caption').textContent = output.enabled ? '本机播放已启用' : output.activating ? '正在启用…' : builtin ? '启用播放' : '启用本机播放';
+  id('audio-note').textContent = output.status || (builtin ? '点击一次启用播放，保持此标签页打开即可自动连播' : '启用后，本地歌曲将在此标签页播放');
   const current = output.active;
   const now = state?.playing;
   const target = state?.desktopTarget;
@@ -206,21 +213,61 @@ function renderAudio({ received } = {}) {
     && (!target || target.attemptId !== now.attemptId || target.state === 'playing')
     && (!current || current.attemptId !== now.attemptId || (current.started && !current.done && !audio.paused));
   document.body.classList.toggle('is-playing', playing);
-  const showTime = output.enabled && current && !current.done && state?.playing?.attemptId === current.attemptId && Number.isFinite(audio.duration) && audio.duration > 0;
+  const localTime = output.enabled && current && !current.done && state?.playing?.attemptId === current.attemptId && Number.isFinite(audio.duration) && audio.duration > 0;
+  const desktopTime = target && target.attemptId === now?.attemptId && Number.isFinite(target.positionMs) && target.durationMs > 0;
+  const showTime = localTime || desktopTime;
+  const elapsed = localTime ? audio.currentTime : target?.positionMs / 1000;
+  const duration = localTime ? audio.duration : target?.durationMs / 1000;
+  const toggle=id('toggle-track');
+  toggle.hidden=!(builtin && current?.started && !current.done && now?.attemptId===current.attemptId);
+  toggle.textContent=audio.paused?'继续播放':'暂停播放';
+  if (builtin && now && !target) {
+    id('playing-label').textContent=toggle.hidden?'正在加载音频':audio.paused?'已暂停':'正在播放';
+    if (!toggle.hidden) id('audio-note').textContent=(current.source || '内置播放器')+' · 本标签页输出';
+  }
+  const check = id('check-output');
+  check.hidden = !target;
+  disable(check,!online);
+  const result = id('output-result');
+  if (!target || result.dataset.attempt !== target.attemptId) result.hidden = true;
   renderFox({
     state: online ? state : null, playing, received,
     ended: audio.ended && current?.attemptId === now?.attemptId,
-    positionMs: showTime ? audio.currentTime * 1000 : undefined,
-    durationMs: showTime ? audio.duration * 1000 : undefined,
+    positionMs: showTime ? elapsed * 1000 : undefined,
+    durationMs: showTime ? duration * 1000 : undefined,
   });
-  id('audio-note').hidden = !showLocal || Boolean(showTime);
+  id('audio-note').hidden = target || builtin ? false : !showLocal || Boolean(showTime);
+  if (target) id('audio-note').textContent = '声音来自' + platform(target.provider) + '客户端' +
+    (target.estimated ? ' · 进度为估算，未收到实时进度' : target.state==='starting' ? ' · 等待回传进度' : '');
   id('progress').hidden = !showTime;
   if (showTime) {
-    id('song-progress').max = audio.duration;
-    id('song-progress').value = Math.min(audio.duration, Math.max(0, audio.currentTime));
-    id('progress-time').textContent = clockTime(audio.currentTime) + ' / ' + clockTime(audio.duration);
+    id('song-progress').max = duration;
+    id('song-progress').value = Math.min(duration, Math.max(0, elapsed));
+    id('progress-time').textContent = (target?.estimated ? '预计 ' : '') + clockTime(elapsed) + ' / ' + clockTime(duration);
   }
 }
+
+async function checkOutput(result,provider,attemptId) {
+  result.dataset.attempt = attemptId;
+  result.textContent = '正在检测 '+platform(provider)+' 的输出…';
+  result.hidden = false;
+  try {
+    const response = await api('/music/'+provider+'/output',{},13000);
+    if (result.dataset.attempt === attemptId) result.textContent = response.detail;
+  } catch (error) {
+    result.hidden = true;
+    throw error;
+  }
+}
+id('check-output').onclick = event => action(event.currentTarget,()=>{
+  const target = state.desktopTarget;
+  if (target) return checkOutput(id('output-result'),target.provider,target.attemptId);
+});
+id('test-output').onclick = event => action(event.currentTarget,()=>{
+  const key = id('test-provider').value;
+  return checkOutput(id('test-output-result'),key,key);
+});
+id('test-provider').addEventListener('change',()=>{ id('test-output-result').hidden = true; });
 
 function renderProviders() {
   const list = providers();
@@ -296,7 +343,8 @@ function queueItem(row,index,rows) {
   if (row.reason) info.append(element('p','row-reason',row.reason));
   const actions = element('div','row-actions');
   const tone = row.status === 'choice' ? 'caution' : row.status === 'failed' ? 'danger' : ['done','ready','playing'].includes(row.status) ? 'good' : '';
-  actions.append(element('span','tag ' + tone,statusLabel[row.status] || row.status));
+  const estimated = row.status === 'done' && row.reason?.includes('估算');
+  actions.append(element('span','tag ' + (estimated ? 'caution' : tone),estimated ? '估算结束' : statusLabel[row.status] || row.status));
   const base = '/queue/' + encodeURIComponent(row.seq);
   if (['received','resolving','choice','ready'].includes(row.status)) {
     for (const [direction,label,neighbor] of [['up','上移',rows[index-1]],['down','下移',rows[index+1]],['top','置顶',index>0 ? rows[0] : null]]) {
@@ -306,7 +354,7 @@ function queueItem(row,index,rows) {
     }
     actions.append(queueButton('取消', (btn) => action(btn, () => api(base + '/cancel', {}), '已取消 #' + row.seq), 'plain-button cancel', 'cancel'));
   }
-  item.append(element('span','seq',queueView==='queue' ? String(index+1).padStart(2,'0') : '#'+row.seq), sleeve(row.title || row.query), info, actions);
+  item.append(element('span','seq',queueView==='queue' ? String(index+1).padStart(2,'0') : '#'+row.seq), info, actions);
   if (row.status === 'choice' || (row.status === 'received' && row.reason)) {
     const choices = element('div','candidate-list');
     const candidates = row.candidates || [];
@@ -377,7 +425,7 @@ function renderQueue() {
   if (rows.length) { replaceRows(content, rows); return; }
   content.dataset.view = queueView;
   const empty = element('div','empty');
-  empty.append(element('span', 'record'), element('strong','',isQueue ? '还没有待播歌曲' : '暂无近期记录'),
+  empty.append(element('strong','',isQueue ? '还没有待播歌曲' : '暂无近期记录'),
     element('p','',isQueue ? '连接直播间后，发送「点歌 歌名 歌手」即可排队，歌手可省略。' : '播完、跳过、取消和失败的歌曲会显示在这里。'));
   content.replaceChildren(empty);
 }
@@ -404,6 +452,14 @@ id('enable-audio').addEventListener('click', () => action(id('enable-audio'), as
   await output.enable();
   await output.poll();
 }, '本机音频输出已启用'));
+id('toggle-track').addEventListener('click', async()=>{
+  if (!output.enabled || !output.active?.started || output.active.done) return;
+  try {
+    if (audio.paused) await audio.play();
+    else audio.pause();
+    await output.poll();
+  } catch { notify('播放未恢复，请检查浏览器的声音权限',true); }
+});
 id('dispatch-toggle').addEventListener('click', () => {
   const choice = state?.paused ? 'resume' : 'pause';
   action(id('dispatch-toggle'), () => submit('/player/commands', { action:choice, expectedAttemptId:state.playing?.attemptId || null }),
@@ -428,3 +484,34 @@ setInterval(() => output.checkConnection(), 250);
 setInterval(() => output.poll(), 700);
 setInterval(refresh, 1500);
 refresh();
+
+const sizes = ['width','rows','speed'].map(key=>id('overlay-'+key));
+function overlayLink(save) {
+  const url = new URL('/overlay',location.origin);
+  for (const field of sizes) {
+    if (!field.value || !field.validity.valid) return;
+    url.searchParams.set(field.id.slice(8),field.value);
+  }
+  id('overlay-url').value = url.href;
+  id('overlay-preview').href = url.href;
+  document.querySelector('.overlay-link').href = url.href;
+  const [width,rows] = sizes.map(field=>Number(field.value));
+  id('overlay-size').textContent = '建议来源尺寸 '+width+' × '+Math.ceil(40+Math.min(21,Math.max(13,width*.036))*(11+rows*3.6))+' 像素。调整后请更新直播软件里的地址。';
+  if (save) try { localStorage.setItem('overlay',url.search); } catch {}
+}
+let saved;
+try { saved = new URLSearchParams(localStorage.getItem('overlay')); } catch {}
+for (const field of sizes) {
+  const key = field.id.slice(8);
+  if (saved?.has(key)) field.value = saved.get(key);
+  field.addEventListener('input',()=>overlayLink(true));
+  field.addEventListener('change',()=>{
+    if (!field.value || !field.validity.valid) field.value = field.defaultValue;
+    overlayLink(true);
+  });
+}
+overlayLink(false);
+id('copy-overlay').onclick = async()=>{
+  try { await navigator.clipboard.writeText(id('overlay-url').value); notify('已复制观众点歌单地址'); }
+  catch { id('overlay-url').select(); notify('请复制选中的地址'); }
+};

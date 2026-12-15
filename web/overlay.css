@@ -9,15 +9,22 @@ body { padding: 9px; }
   border: 1px solid var(--rim); border-radius: 19px; box-shadow: 0 4px 17px #50263026;
   overflow-wrap: anywhere;
 }
-header { display: grid; grid-template-columns: minmax(0,1fr) 22%; gap: 10px; align-items: center; }
-.companion { max-width: 84px; }
-.overlay-label { display: flex; gap: 7px; align-items: center; color: var(--accent); font-size: 13px; font-weight: 650; }
+.overlay-card { container-type: inline-size; }
+header,section { font-size: clamp(13px,4cqw,21px); }
+header { display: grid; grid-template-columns: minmax(0,1fr) 23%; gap: .6em; align-items: center; min-height: 5.5em; }
+.companion { width: 100%; }
+.overlay-label { display: flex; gap: 7px; align-items: center; color: var(--accent); font-size: .84em; font-weight: 650; }
 .meter { transform: scale(.85); }
 h1,h2,p,ol { margin: 0; }
-h1 { font-size: clamp(20px,6vw,27px); line-height: 1.3; letter-spacing: -.03em; margin: 4px 0 2px; }
-p,li { color: var(--quiet); font-size: 14px; line-height: 1.5; }
-section { margin-top: 9px; padding-top: 10px; border-top: 1px solid var(--edge); }
-h2 { margin: 0 0 4px; font-size: 12px; font-weight: 650; color: var(--accent); }
+h1 { font-size: 1.62em; line-height: 1.28; letter-spacing: -.03em; margin: .12em 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+p,.info span,.requester { color: var(--quiet); font-size: .9em; line-height: 1.5; }
+section { margin-top: .7em; padding-top: .65em; border-top: 1px solid var(--edge); }
+h2 { display: flex; justify-content: space-between; margin-bottom: .55em; font-size: .85em; font-weight: 650; color: var(--accent); }
+#song-count { font-weight: 500; color: var(--muted); }
+.window { overflow: hidden; height: calc(3.6em * var(--rows)); }
 ol { padding: 0; list-style: none; }
-li { display: grid; grid-template-columns: minmax(24px,max-content) minmax(0,1fr); gap: 7px; margin-top: 4px; }
-li small { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+li { display: grid; height: 3.6em; grid-template-columns: 1.8em minmax(0,1fr) minmax(0,34%); gap: .4em; align-items: center; }
+li small { color: var(--accent); font-size: .84em; font-variant-numeric: tabular-nums; }
+.info strong,.info span,.requester,p { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.info strong { font-weight: 630; }
+.requester { text-align: right; font-size: .85em; color: var(--muted); }

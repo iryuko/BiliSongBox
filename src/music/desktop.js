@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { normalize } from '../core/commands.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { catalogSource, checkCatalog, musicError, searchCatalog, searchLink, startNcmLogin, trackFromInput } from './desktop-catalog.js';
@@ -47,7 +48,8 @@ function createProvider(id, options, native) {
   const accounts = id === 'netease' && new NcmProfiles(db, options, transaction);
   let current = recover(storedAttempt());
   let evidence;
-  let nativeView;
+  let nativeView, automatic;
+  const now = options.now || Date.now;
   const loginTasks = new Map();
   const recentTracks = new Map();
   let closed = false;
@@ -64,7 +66,10 @@ function createProvider(id, options, native) {
     if (!current || current.released || terminal.has(current.state)) return null;
     const view = nativeView || current;
     return {attemptId:current.attemptId, trackId:current.track.id, title:current.track.title, artist:current.track.artist,
-      url:current.track.url, state:view.state, detail:view.detail, manual:!nativeEvidence.has(view.confirmation)};
+      url:current.track.url, state:view.state, detail:view.detail,
+      automatic:!!automatic, estimated:!!view.estimated,
+      positionMs:view.positionMs, durationMs:view.durationMs || current.track.durationMs,
+      manual:view.state !== 'starting' && !automatic && !nativeEvidence.has(view.confirmation)};
   }
   function snapshotValue() {
     if (!current) return {state:'idle', trackId:null};
@@ -89,12 +94,88 @@ function createProvider(id, options, native) {
     catch { signal?.throwIfAborted(); return null; }
   }
   async function desktopStatus(signal) {
+    if (options.builtin) return {dispatchEnabled:false,playbackConfirmed:null,
+      detail:id==='netease' ? '内置播放器在轮到歌曲时检查公开音频' : '查询 Key 只有详情页，播放时会查找网易云或本地同曲'};
     const capabilities = await native.probe(id, signal);
     const view = nativeView || current;
     const playbackConfirmed = current && !current.released && !terminal.has(current.state)
       ? !current.silenced && view.state === 'playing' && nativeEvidence.has(view.confirmation) : null;
     return {...capabilities, playbackConfirmed};
   }
+  function finish(state, detail) {
+    current.state = state;
+    current.detail = detail;
+    if (state === 'ended') current.silenced = true;
+    save();
+    return {...snapshotValue(), confirmation:'automatic'};
+  }
+
+  // Opt into unattended transitions only after a successful queue dispatch.
+  // Never restart a timer on recovery or after manual intervention.
+  function observeQueue(media) {
+    if (!automatic) return observeMedia(media);
+    const {track} = current;
+    const time = now(), elapsed = time - automatic.sentAt;
+    const same = compatibleMedia(track,media);
+    // Missing tags are not evidence that the wrong recording is playing.
+    const different = Boolean(media && !same && (media.nativeTrackId ? media.nativeTrackId !== track.id :
+      media.title && (normalize(media.title) !== normalize(track.title) || media.artist)));
+    const atEnd = evidence?.confirmed && evidence.duration - evidence.position <= 2500;
+    const previous = atEnd ? evidence.position : automatic.lastPosition;
+    const reset = same && media.positionMs < 2000 && previous - media.positionMs > 2500;
+    if (media && (atEnd || automatic.estimatedEnd) && (media.state === 'idle' || different || reset)) {
+      return finish('ended',atEnd ? '客户端已到曲尾并停止或切换了曲目' : '按客户端时长估算结束，已检测到停播或换曲');
+    }
+    const snap = evidence && observeMedia(media);
+    if (snap && snap.state !== 'awaiting_operator') {
+      if (snap.state === 'ended') return {...snap,confirmation:'automatic'};
+      if (snap.state === 'paused' || snap.positionMs !== automatic.lastPosition) {
+        automatic.lastPosition = snap.positionMs;
+        automatic.lastSample = time;
+      }
+      if (snap.state === 'paused' || time - automatic.lastSample < 6000) return snap;
+    }
+    const pending = {attemptId:current.attemptId,trackId:track.id,state:'starting',confirmation:'automatic'};
+    if (current.state === 'paused' && !media) return snapshotValue();
+    if (different && elapsed >= 12000) {
+      if (!evidence.confirmed) return finish('error','客户端未切到目标曲目，请检查账号播放权限或试听限制');
+      automatic = null;
+      return {...snap,detail:'客户端中途换了歌曲，请核对后再继续'};
+    }
+    // QQ search may omit both album and duration. A matching timeline can
+    // guide the estimate without claiming that a particular MID was verified.
+    if (same && Number.isFinite(media.durationMs) && media.durationMs > 0)
+      automatic.duration = media.durationMs;
+    const duration = track.durationMs || evidence?.duration || automatic.duration;
+    // Never claim that the listener heard audio based on elapsed time.
+    if (media?.state === 'paused' && !different) {
+      automatic.lastPosition = Number.isFinite(media.positionMs) ? Math.max(0,media.positionMs) : automatic.lastPosition || 0;
+      automatic.lastSample = time;
+      return {...pending,state:'paused',positionMs:automatic.lastPosition,durationMs:duration,detail:'客户端已暂停，请在客户端继续播放'};
+    }
+    if (duration > 0 && (!media || media.state === 'unknown' || (!different && media.state === 'playing'))) {
+      if (!evidence?.confirmed && same && Number.isFinite(media.positionMs) &&
+          media.positionMs >= 0 && media.positionMs <= duration &&
+          media.positionMs !== automatic.lastPosition && !evidence?.needsReset) {
+        automatic.lastPosition = media.positionMs;
+        automatic.lastSample = time;
+      }
+      const position = automatic.lastSample !== undefined ?
+        automatic.lastPosition + time - automatic.lastSample : elapsed;
+      automatic.estimatedEnd = same && duration - position <= 2500 && duration > 5000;
+      if (position >= duration + 2000)
+        return finish('ended','按曲目时长估算结束，客户端未回传完整进度');
+      return {...pending,estimated:true,positionMs:Math.min(position,duration),durationMs:duration,
+        detail:'已请求客户端播放，按曲目时长估算进度，未确认出声'};
+    }
+    if (elapsed >= 12000) {
+      if (media?.state === 'idle' && !evidence?.confirmed) return finish('error','客户端未开始播放，已跳过');
+      automatic = null;
+      return {...pending,state:'awaiting_operator',detail:'客户端没有提供可用的进度或时长，请核对本次播放'};
+    }
+    return {...pending,detail:'正在等待客户端回传曲目信息'};
+  }
+
   function observeMedia(media) {
     const unknown = (detail = !evidence.confirmed && evidence.handoffDetail ||
       '请核对客户端，当前媒体信息、版本或进度不足以确认这次播放') =>
@@ -124,12 +205,12 @@ function createProvider(id, options, native) {
     } else if (evidence.confirmed && ['paused','idle'].includes(media.state)) {
       current.confirmation = identity;
       if (nearEnd && wasNearEnd) {
-        if (!(track.durationMs > 0)) {
+        if (!(track.durationMs > 0) && !automatic) {
           return unknown('客户端已到媒体末端，曲库缺少全曲时长。请核对是否完整播完或仅为试听片段');
         }
         current.state = 'ended';
         current.silenced = true;
-        current.detail = 'Windows 回读到目标曲目在时间线末端停声';
+        current.detail = '客户端媒体进度已到末尾，已停声';
         save();
       } else {
         current.state = 'paused';
@@ -141,6 +222,8 @@ function createProvider(id, options, native) {
 
   return {
     id, label:labels[id], searchInBackground:true, listTracks, pending,
+    autoSelect:true,
+    output() { return native.output(id); },
     searchUrl(query) { return searchLink(id, query); },
     async addTrack(input) {
       const track = trackFromInput(id, input, {registered:true});
@@ -197,7 +280,7 @@ function createProvider(id, options, native) {
         return true;
       });
     },
-    async play(input, {attemptId, signal} = {}) {
+    async play(input, {attemptId, signal, autoAdvance=false} = {}) {
       signal?.throwIfAborted();
       const track = trackFromInput(id, input);
       if (track.playable === false) throw musicError('UNPLAYABLE', '平台标记此曲不可播放', 422);
@@ -219,20 +302,30 @@ function createProvider(id, options, native) {
         return true;
       });
       if (!created) return snapshotValue();
+      automatic = undefined;
       evidence = undefined;
-      nativeView = undefined;
+      nativeView = autoAdvance && native.canDispatch(id) ? {state:'starting',detail:'正在发送播放请求'} : undefined;
       if (native.canObserve(id)) {
-        const before = await readMedia(signal);
+        let before;
+        try { before = await readMedia(signal); }
+        catch (error) { nativeView = undefined; throw error; }
         if (current.attemptId !== attemptId || current.confirmation === 'operator') return snapshotValue();
         const same = before?.state === 'playing' && compatibleMedia(track, before);
-        evidence = {baseline:same && Number.isFinite(before.positionMs) ? before.positionMs : null,
+        evidence = {sameBefore:same,baseline:same && Number.isFinite(before.positionMs) ? before.positionMs : null,
           needsReset:!before || same, others:[...recentTracks.values(), ...listTracks()].filter(t => t.id !== track.id)};
       }
       if (native.canDispatch(id)) {
         try {
           await native.dispatch(id, track, signal);
+          if (current.attemptId !== attemptId || current.confirmation === 'operator') return snapshotValue();
+          if (autoAdvance) {
+            automatic = {sentAt:now()};
+            if (evidence && !evidence.sameBefore) evidence.needsReset = false;
+            nativeView = {state:'starting',detail:'正在等待客户端回传进度'};
+          }
           current.detail = '已发出播放请求，尚未确认客户端正在播放这首歌';
         } catch {
+          nativeView = undefined;
           current.detail = '客户端未确认此次派发';
         }
         if (evidence) evidence.handoffDetail = current.detail;
@@ -245,6 +338,7 @@ function createProvider(id, options, native) {
       if (!operatorStates.has(state)) throw musicError('INVALID_INPUT', '未知的人工回报状态', 400);
       const next = state === 'unplayable' ? 'error' : state;
       if (terminal.has(current.state) && current.state !== next) throw conflict('这次播放尝试已结束');
+      automatic = undefined;
       current.state = next;
       nativeView = undefined;
       current.confirmation = 'operator';
@@ -263,11 +357,11 @@ function createProvider(id, options, native) {
         if (media?.durationMs > 0) view.durationMs = media.durationMs;
         return view;
       }
-      if (evidence && current && !current.silenced && current.confirmation !== 'operator' && !terminal.has(current.state)) {
+      if ((evidence || automatic) && current && !current.silenced && current.confirmation !== 'operator' && !terminal.has(current.state)) {
         const attempt = current.attemptId;
         const media = await readMedia(signal);
         if (current.attemptId === attempt && current.confirmation !== 'operator' && !current.silenced) {
-          nativeView = observeMedia(media);
+          nativeView = observeQueue(media);
           return nativeView;
         }
       }
@@ -307,6 +401,13 @@ function createProvider(id, options, native) {
             return snapshotValue();
           }
         }
+      }
+      if (automatic) {
+        automatic = null;
+        current.state = 'awaiting_operator';
+        current.detail = '切歌时无法自动核实停声。请在客户端暂停后，点「已在客户端暂停」再切歌。';
+        nativeView = undefined;
+        evidence = undefined;
       }
       throw conflict('请先在原客户端暂停，再在控制台确认停声');
     },

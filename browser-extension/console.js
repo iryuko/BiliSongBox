@@ -12,4 +12,57 @@
     } catch { /* The extension may have been reloaded while this tab was open. */ }
     window.postMessage({ type: 'songbox:paired', nonce, ok }, location.origin);
   });
+
+  // Keep this check available on existing portable consoles. Only a fixed
+  // status code crosses into the UI, never a token or another tab's URL.
+  const open = document.getElementById('open-room');
+  const detail = document.getElementById('browser-detail');
+  if (!open || !detail || document.getElementById('songbox-check')) return;
+  const hints = {
+    pair: '这份扩展没有与当前点歌台和房间配对。请点「配对当前浏览器」。',
+    permission: '请在直播间的扩展菜单中允许 BiliSongBox 访问 live.bilibili.com，再刷新直播间。',
+    different: '仅收到其他房间的信号。请核对保存的房号，点「打开直播间」。',
+    waiting: '尚未收到目标网页的信号。请在当前浏览器打开直播间，允许扩展访问 live.bilibili.com，再按 Ctrl+F5 刷新直播间。',
+    expired: '本机拒绝了连接，配对可能已失效。仅保留一份扩展，再点「配对当前浏览器」。',
+    network: '直播间扩展已运行，但连不上本机服务。请确认启动窗口还在，用打开点歌台的地址重新配对。',
+    rejected: '本机服务未接受直播间请求。请确认点歌台与扩展版本，重新配对。',
+    retry: '网页正在重新连接。请只保留一个目标直播间标签页。',
+    loading: '已收到直播间信号，页面仍在加载。请检查直播间页面能否正常打开。',
+    panel: '网页已连接，尚未找到弹幕列表。请展开直播间右侧聊天区，等候页面加载。',
+    standby: '网页已连接，当前由日志或开放平台接收点歌。',
+    connected: '网页弹幕已接通。请发送一条新的点歌弹幕验证入队。',
+    reload: '扩展暂时没有响应。请重新加载扩展，再刷新点歌台和直播间。',
+  };
+  const check = document.createElement('button');
+  check.id = 'songbox-check';
+  check.type = 'button';
+  check.textContent = '检查网页连接';
+  check.className = 'button small outline';
+  open.after(check);
+  const note = document.createElement('p');
+  note.id = 'songbox-diagnostic';
+  note.setAttribute('role', 'status');
+  note.hidden = true;
+  detail.after(note);
+  const version = chrome.runtime.getManifest().version;
+  let timer, busy = false;
+  async function inspect() {
+    if (busy || document.hidden || !check.getClientRects().length) return;
+    busy = true;
+    const roomId = /^\/([1-9]\d{0,18})\/?$/.exec(open.pathname)?.[1];
+    let code;
+    try {
+      if (roomId) code = (await chrome.runtime.sendMessage({type:'diagnose', roomId}))?.code;
+    } catch { /* The extension was reloaded in another tab. */ }
+    finally { busy = false; }
+    const message = roomId ? hints[code] || hints.reload : '请先填写并保存直播间房号。';
+    const text = '扩展 ' + version + ' · ' + message;
+    if (note.textContent !== text) note.textContent = text;
+    note.className = ['connected','standby'].includes(code) ? 'field-note connection-result' : 'notice warning connection-result';
+    note.hidden = false;
+  }
+  check.addEventListener('click', () => {
+    void inspect();
+    timer ??= setInterval(inspect, 2000);
+  });
 })();
