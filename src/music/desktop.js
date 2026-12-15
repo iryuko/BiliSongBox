@@ -232,7 +232,7 @@ function createProvider(id, options, native) {
       return track;
     },
     async search(query, {signal} = {}) {
-      const tracks = await searchCatalog(id, query, listTracks(), accounts ? accounts.searchContext() : options, signal);
+      const tracks = await searchCatalog(id, query, listTracks(), accounts && catalogSource(id,options.env) !== 'netease-web' ? accounts.searchContext() : options, signal);
       for (const t of tracks) {
         recentTracks.delete(t.id);
         recentTracks.set(t.id, t);
@@ -241,8 +241,9 @@ function createProvider(id, options, native) {
       return tracks;
     },
     async testConnection(query = '晴天', {signal} = {}) {
-      const pending = accounts && accounts.pending();
-      const config = accounts ? accounts.context(pending || accounts.active(), !!pending) : options;
+      const cli = accounts && catalogSource(id,options.env) !== 'netease-web';
+      const pending = cli && accounts.pending();
+      const config = cli ? accounts.context(pending || accounts.active(), !!pending) : options;
       const [catalog, desktop] = await Promise.all([checkCatalog(id, query, listTracks(), config, signal), desktopStatus(signal)]);
       if (pending && catalog.authorized && catalog.searchVerified) await accounts.promote(pending);
       return {provider:id, query, catalog, desktop};
@@ -264,7 +265,7 @@ function createProvider(id, options, native) {
     }),
     async probe({signal} = {}) {
       signal?.throwIfAborted();
-      const [desktop, cli] = await Promise.all([desktopStatus(signal), id === 'netease' && findNcmCli(options.env)]);
+      const [desktop, cli] = await Promise.all([desktopStatus(signal), id === 'netease' && catalogSource(id,options.env) !== 'netease-web' && findNcmCli(options.env)]);
       signal?.throwIfAborted();
       return {available:true, searchInBackground:true, manual:true, ...desktop,
         catalogSource:catalogSource(id, options.env), ...(accounts && {cliDetected:!!cli, ...accounts.view()}),

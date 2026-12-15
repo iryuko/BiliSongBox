@@ -8,7 +8,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import metadata from '../package.json' with { type: 'json' };
 import { QueueEngine, problem } from './core/queue.js';
+import { createBroadcast } from './music/broadcast.js';
 import { LocalPlayer } from './music/local.js';
+import { NeteaseBrowser } from './music/netease-browser.js';
 import { builtinProviders, sendAudio } from './music/builtin.js';
 import { SourceManager } from './sources.js';
 import { Connections, inputSettings, omitLiveRoomEnvironment } from './connections.js';
@@ -52,7 +54,8 @@ export async function createSongBox(options = {}) {
   try {
     const builtin = !options.desktopProviders && env.BILISONGBOX_PLAYER !== 'desktop';
     const local = new LocalPlayer({ musicDir: options.musicDir || env.BILISONGBOX_MUSIC_DIR, builtin });
-    const config = {dataDir,env,...(options.runFile && {runFile:options.runFile}),
+    const neteaseBrowser = builtin && profile==='live' ? new NeteaseBrowser() : null;
+    const config = {dataDir,env,neteaseBrowser,...(options.runFile && {runFile:options.runFile}),
       ...(options.fetchImpl && {fetchImpl:options.fetchImpl})};
     const desktop = options.desktopProviders ?? (profile === 'test' ? [] : builtin ?
       builtinProviders(config,local) : (await import('./music/desktop.js')).createDesktopProviders(config));
@@ -64,7 +67,7 @@ export async function createSongBox(options = {}) {
     });
     if (!engine.settings.roomId && env.BILI_ROOM_ID)
       engine.setSettings({ roomId: String(env.BILI_ROOM_ID) });
-    return makeService({ engine, local, providers, options, guard, profile, env });
+    return makeService({ engine, local, providers, options, guard, profile, env, neteaseBrowser });
   } catch (err) {
     if (engine) await engine.close();
     guard.close();
@@ -72,7 +75,7 @@ export async function createSongBox(options = {}) {
   }
 }
 
-function makeService({ engine, local, providers, options, guard, profile, env }) {
+function makeService({ engine, local, providers, options, guard, profile, env, neteaseBrowser }) {
   const app = express();
   const server = createServer(app);
   const ws = new WebSocketServer({ noServer: true, maxPayload: 2048 });
@@ -97,6 +100,11 @@ function makeService({ engine, local, providers, options, guard, profile, env })
   }
   const sources = new SourceManager({ engine, env, onChange: changed, makeAdapter: options.makeAdapter });
   const connections = new Connections(engine, env);
+  // Apply the launcher default after loading saved connection overrides.
+  if (options.preferWeb && neteaseBrowser && env.BILISONGBOX_NETEASE_WEB===undefined &&
+      env.BILISONGBOX_NCM_CLI===undefined && !env.BILISONGBOX_BRAVE_SEARCH_KEY)
+    env.BILISONGBOX_NETEASE_WEB='1';
+  const broadcast = engine.builtin ? createBroadcast(local,engine.store) : null;
   const browserRoom = new BrowserRoom({engine, coverage: (room) => sources.coverage(room), onChange: changed});
   engine.onChange = changed;
   const health = new Map();
@@ -172,6 +180,7 @@ function makeService({ engine, local, providers, options, guard, profile, env })
       connections: connections.view(),
       music: {
         builtin:engine.builtin,
+        neteaseBrowser:!!neteaseBrowser?.peer,
         defaultProvider: engine.settings.defaultProvider,
         providers: providers.map(providerView),
         localTracks: local.listTracks(),
@@ -213,6 +222,7 @@ function makeService({ engine, local, providers, options, guard, profile, env })
     res.cookie(cookieName, session, { httpOnly: true, sameSite: 'strict', path: '/' });
     res.sendFile(path.join(root, 'src', 'console.html'));
   });
+  if (broadcast) app.get('/audio', (_req,res)=>res.sendFile(path.join(web,'audio.html')));
   app.get('/overlay', (req, res) => res.sendFile(path.join(web, 'overlay.html')));
   app.use('/assets', express.static(web, { index: false, dotfiles: 'deny' }));
   app.get('/api/v1/health', (req, res) =>
@@ -402,6 +412,7 @@ function makeService({ engine, local, providers, options, guard, profile, env })
     const previousRoom = engine.settings.roomId;
     const didChange = connections.save(group,req.body,next);
     if (previousRoom !== next.roomId) browserRoom.unpair();
+    if (group==='netease' && !connections.view().netease.useWeb) neteaseBrowser?.disconnect();
     if (provider) {
       clearConnectionCheck(group);
       await probeProvider(provider,true);
@@ -447,6 +458,7 @@ function makeService({ engine, local, providers, options, guard, profile, env })
   app.post('/api/v1/source/reconnect', async (req, res) =>
     res.json(await sources.reconnect(engine.settings,req.body.mode)),
   );
+  if (broadcast) app.post('/api/v1/broadcast/link', (_req,res)=>res.json(broadcast.link()));
   app.post('/api/v1/local/claim', (req, res) => {
     const result = local.claim(req.body.clientId);
     for (const provider of providers) if (provider===local || provider.builtin)
@@ -500,7 +512,18 @@ function makeService({ engine, local, providers, options, guard, profile, env })
       .json({ error: err.code === 'SQLITE_FULL' ? '存储空间不足' : err.message });
   });
   server.on('upgrade', (req, socket, head) => {
-    if (req.url !== '/api/v1/events' || !trusted(req) || !hasSession(req)) return socket.destroy();
+    if (!trusted(req)) return socket.destroy();
+    if (broadcast && req.headers.origin && req.url==='/api/v1/broadcast/listen')
+      return broadcast.attach(req,socket,head,'listen');
+    if (!hasSession(req)) return socket.destroy();
+    if (broadcast && req.headers.origin && req.url==='/api/v1/broadcast/send')
+      return broadcast.attach(req,socket,head,'send');
+    if (req.url === '/api/v1/netease/browser' && req.headers.origin && neteaseBrowser && connections.view().netease.useWeb)
+      return neteaseBrowser.attach(req,socket,head,()=>{
+        clearConnectionCheck('netease');
+        changed();
+      });
+    if (req.url !== '/api/v1/events') return socket.destroy();
     ws.handleUpgrade(req, socket, head, (peer) => {
       peer.on('error', () => peer.terminate());
       peer.send(JSON.stringify({ revision }));
@@ -536,6 +559,8 @@ function makeService({ engine, local, providers, options, guard, profile, env })
       clearInterval(healthTimer);
       local.clearJob();
       for (const peer of ws.clients) peer.terminate();
+      broadcast?.close();
+      neteaseBrowser?.close();
       ws.close();
       const draining = server.listening
         ? new Promise((resolve) => server.close(resolve))

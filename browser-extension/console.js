@@ -18,6 +18,66 @@
   const open = document.getElementById('open-room');
   const detail = document.getElementById('browser-detail');
   if (!open || !detail || document.getElementById('songbox-check')) return;
+  // Keep this control in the extension so existing portable installations
+  // can receive the echo fix without interrupting the running player.
+  const paired = document.getElementById('unpair-browser');
+  const roomId = () => /^\/([1-9]\d{0,18})\/?$/.exec(open.pathname)?.[1];
+  const quiet=document.createElement('input');
+  quiet.type='checkbox';
+  quiet.id='songbox-quiet';
+  quiet.checked=true;
+  const label=document.createElement('label');
+  label.className='check-field';
+  label.append(quiet,'自动静音本房间网页，防止直播回声');
+  const status=document.createElement('p');
+  status.id='songbox-quiet-state';
+  status.className='field-note connection-result';
+  status.setAttribute('role','status');
+  const controls=document.createElement('div');
+  controls.append(label,status);
+  controls.hidden=true;
+  detail.after(controls);
+  const normalTitle=open.textContent;
+  let audioRevision=0;
+  async function audioState(enabled) {
+    const revision=++audioRevision;
+    const room=roomId();
+    if (!room || !paired || paired.hidden) {
+      controls.hidden=true;
+      open.textContent=normalTitle;
+      return;
+    }
+    let result;
+    try { result=await chrome.runtime.sendMessage({type:'room-audio',roomId:room,enabled}); } catch {}
+    if (revision!==audioRevision) return;
+    controls.hidden=!result?.ok;
+    if (!result?.ok) {open.textContent=normalTitle;return;}
+    quiet.checked=result.enabled;
+    open.textContent=result.enabled?'打开静音直播间 ↗':normalTitle;
+    const message=!result.enabled?'保护已关闭。直播中请手动静音自己直播间的播放器。':
+      result.muted===true?'直播间网页已静音，点歌台音量不变。':
+      result.muted===false?'静音失败，请手动静音直播间播放器。':'等待直播间确认静音，开播前请核对网页声音。';
+    if(status.textContent!==message) status.textContent=message;
+    status.className=result.enabled && result.muted!==false?'field-note connection-result':'notice warning connection-result';
+  }
+  quiet.addEventListener('change',event=>{
+    if (event.isTrusted) void audioState(quiet.checked);
+  });
+  open.addEventListener('click',async event=>{
+    const room=roomId();
+    if (!event.isTrusted || !room || !paired || paired.hidden || !quiet.checked ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    try {
+      const result=await chrome.runtime.sendMessage({type:'room-open',roomId:room});
+      if (result?.ok) {void audioState();return;}
+    } catch {}
+    controls.hidden=false;
+    status.textContent='静音打开失败。请重新配对并刷新点歌台，或手动打开直播间并将播放器静音。';
+  });
+  if (paired) new MutationObserver(()=>void audioState()).observe(paired,{attributes:true,attributeFilter:['hidden']});
+  void audioState();
+  setInterval(()=>{if (!document.hidden && open.getClientRects().length) void audioState();},2500);
   const hints = {
     pair: '这份扩展没有与当前点歌台和房间配对。请点「配对当前浏览器」。',
     permission: '请在直播间的扩展菜单中允许 BiliSongBox 访问 live.bilibili.com，再刷新直播间。',

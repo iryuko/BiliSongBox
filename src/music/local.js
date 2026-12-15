@@ -86,8 +86,11 @@ export class LocalPlayer {
     this.owner = { clientId, lease: randomUUID(), at: this.now() };
     return { lease: this.owner.lease };
   }
+  owns(lease) {
+    return this.live() && this.owner.lease === lease;
+  }
   touch(lease) {
-    if (!this.live() || this.owner.lease !== lease) throw problem('播放页租约已失效，请重新启用本机播放');
+    if (!this.owns(lease)) throw problem('播放页租约已失效，请重新启用本机播放');
     this.owner.at = this.now();
   }
   poll(lease) {

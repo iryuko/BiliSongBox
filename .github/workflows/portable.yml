@@ -31,18 +31,27 @@ jobs:
           node-version: 24.24.0
       - name: Build portable archive
         run: python scripts/package-portable.py dist
+      - name: Install test dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Test release as a new download
         shell: pwsh
-        run: python scripts/check-portable.py (Get-Item dist/*-${{ matrix.target }}.zip).FullName
-      - name: Test core and platform adapters
         run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm test
+          if ('${{ matrix.target }}' -eq 'windows-x64') { $env:BILISONGBOX_TEST_BROWSER = 'msedge' }
+          python scripts/check-portable.py (Get-Item dist/*-${{ matrix.target }}.zip).FullName
+      - name: Test core and platform adapters
+        run: npm test
       - name: Test queue, log input and playback in Windows Edge
         if: matrix.target == 'windows-x64'
         env:
           BILISONGBOX_CHROME_CHANNEL: msedge
-        run: node --test tests/browser/console.test.js tests/browser/settings.test.js tests/browser/stream.test.js
+        run: node --test --test-concurrency=1 tests/browser/console.test.js tests/browser/settings.test.js tests/browser/stream.test.js tests/browser/broadcast.test.js
+      - name: Test the bundled MV3 extension, room mute and browser login on Windows
+        if: matrix.target == 'windows-x64'
+        shell: pwsh
+        run: |
+          node node_modules/playwright/cli.js install chromium
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test --test-concurrency=1 tests/browser/extension.test.js tests/browser/quiet-room.test.js tests/browser/netease-web.test.js
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: BiliSongBox-${{ matrix.target }}

@@ -1,15 +1,16 @@
 {
   "manifest_version": 3,
   "name": "BiliSongBox 直播间点歌",
-  "version": "1.0.2",
-  "description": "在已打开的 B 站直播间读取新点歌，将它送至配对的本机点歌台。",
+  "version": "1.2.0",
+  "description": "接收 B 站弹幕点歌，可自动静音已配对的直播间，避免直播回声。经你同意后，可用本浏览器的网易云网页登录状态为本机点歌台请求播放。",
+  "optional_host_permissions": ["https://music.163.com/*"],
   "permissions": ["storage"],
   "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [
     {
       "matches": ["http://127.0.0.1/console", "http://localhost/console"],
-      "js": ["console.js"],
+      "js": ["console.js", "netease.js"],
       "run_at": "document_end"
     },
     {

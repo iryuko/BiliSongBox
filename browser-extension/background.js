@@ -1,3 +1,4 @@
+importScripts('room-audio.js');
 const protectedStorage = chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
 const localOrigin = (url) =>
   url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname) && !url.username && !url.password;
@@ -16,10 +17,64 @@ async function diagnose(url, roomId) {
   return 'waiting';
 }
 
-async function handle(message, sender) {
+const musicAccess = {origins:['https://music.163.com/*']};
+
+async function netease(message,origin) {
+  if (message.type === 'netease-link') {
+    // Request optional site access only from a trusted click, without first
+    // awaiting storage (which may lose the browser's user activation).
+    if (!await chrome.permissions.request(musicAccess)) return {ok:false};
+    await protectedStorage;
+    await chrome.storage.local.set({musicOrigin:origin});
+    return {ok:true};
+  }
   await protectedStorage;
+  const {musicOrigin}=await chrome.storage.local.get('musicOrigin');
+  if (musicOrigin!==origin) return {ok:false};
+  if (message.type==='netease-unlink') {
+    await chrome.storage.local.remove('musicOrigin');
+    await chrome.permissions.remove(musicAccess).catch(()=>{});
+    return {ok:true};
+  }
+  if (!await chrome.permissions.contains(musicAccess)) return {ok:false};
+  if (message.type==='netease-status') return {ok:true};
+  const requestOptions={credentials:'include',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(4500)};
+  if (message.type==='netease-check') {
+    const res=await fetch('https://music.163.com/api/nuser/account/get',requestOptions);
+    if (!res.ok) return {ok:false};
+    const reply=await res.json();
+    if (reply?.code!==200 || !Object.hasOwn(reply,'account')) return {ok:false};
+    // Deliberately keep the account response out of extension storage, the page
+    // and the local service. The operator only needs a yes or no answer.
+    return {ok:true,loggedIn:!!reply.account?.id};
+  }
+  if (message.type!=='netease-song' || typeof message.id!=='string' || !/^[1-9]\d{0,15}$/.test(message.id) ||
+      !Number.isSafeInteger(Number(message.id))) return {ok:false};
+
+  // Keep playback on a fixed endpoint. Never read or
+  // forward cookies, request headers, account data or arbitrary response fields.
+  const url=new URL('https://music.163.com/api/song/enhance/player/url');
+  url.search=new URLSearchParams({ids:JSON.stringify([Number(message.id)]),br:320000});
+  const res=await fetch(url,requestOptions);
+  if (!res.ok) return {ok:false};
+  const body=await res.json();
+  const item=body?.data?.[0];
+  if (body?.code!==200 || !item || (await chrome.storage.local.get('musicOrigin')).musicOrigin!==origin) return {ok:false};
+  const {id,code,fee,time,freeTrialInfo}=item;
+  return {ok:true,entry:{id,code,fee,time,freeTrialInfo:!!freeTrialInfo,url:freeTrialInfo?null:item.url}};
+}
+
+async function handle(message, sender) {
   if (!sender.tab || sender.frameId !== 0 || sender.id !== chrome.runtime.id) return { ok: false, status: 403 };
   const url = new URL(sender.url);
+  if (localOrigin(url) && url.pathname==='/console' && message?.type?.startsWith('netease-'))
+    return netease(message,url.origin);
+  await protectedStorage;
+  if (message?.type === 'room-audio' || message?.type === 'room-open') {
+    if (!localOrigin(url) || url.pathname !== '/console' || !roomNumber.test(message.roomId))
+      return { ok: false, status: 403 };
+    return roomAudio.command(message,url.origin);
+  }
   if (message?.type === 'diagnose') {
     if (!localOrigin(url) || url.pathname !== '/console' || !roomNumber.test(message.roomId))
       return { ok: false, status: 403 };
@@ -61,6 +116,8 @@ async function handle(message, sender) {
       return { ok: false, status: response.status };
     }
     const result = await response.json();
+    if (result.ok && !message.body.release && start===generation)
+      await roomAudio.protect(sender,room[1],pairing).catch(()=>{});
     if (result.active) record(message.loading ? 'loading' : !message.body.panelReady ? 'panel'
       : result.coveredBy ? 'standby' : 'connected');
     return result;

@@ -1,3 +1,4 @@
+import metadata from '../package.json' with {type:'json'};
 import { createSongBox } from './app.js';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +29,7 @@ try {
   port = Number(raw);
   if (!Number.isInteger(port) || port < 0 || port > 65535)
     throw new Error('BILISONGBOX_PORT 需要合法端口号');
-  service = await createSongBox();
+  service = await createSongBox({preferWeb:true});
   const bound = await service.listen(port);
   console.log(
     'BiliSongBox 已启动\n控制台 http://127.0.0.1:' +
@@ -55,10 +56,14 @@ try {
         signal: AbortSignal.timeout(1500),
       });
       const info = await res.json();
-      existing = info.application === 'BiliSongBox' && info.alive === true;
+      if (info.application === 'BiliSongBox' && info.alive === true)
+        existing = info.version===metadata.version ? 'same' : 'different';
     } catch {}
   }
-  if (existing) openConsole(port);
+  if (existing==='different') {
+    console.error('本机还有其他版本的点歌机运行中。请先关闭旧版启动窗口，再双击新版启动文件。');
+    process.exitCode=1;
+  } else if (existing) openConsole(port);
   else {
     console.error(
       '启动失败，' + (err.code === 'EADDRINUSE' ? '端口正在使用，请检查已运行的实例' : err.message),

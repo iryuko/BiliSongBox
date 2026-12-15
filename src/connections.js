@@ -10,7 +10,7 @@ export function omitLiveRoomEnvironment(env) {
 }
 const privateKey = 'localConnectionOverrides';
 const supported = new Set([...Object.values(projectFields), 'BILISONGBOX_QQ_API_KEY',
-  'BILISONGBOX_NCM_CLI', 'BILISONGBOX_QQ_UIA', 'BILISONGBOX_NETEASE_HANDOFF', 'BILISONGBOX_WINDOWS_MEDIA']);
+  'BILISONGBOX_NCM_CLI', 'BILISONGBOX_NETEASE_WEB', 'BILISONGBOX_QQ_UIA', 'BILISONGBOX_NETEASE_HANDOFF', 'BILISONGBOX_WINDOWS_MEDIA']);
 
 function clean(value, label, max = 2048) {
   if (typeof value !== 'string' || value.length > max || /[\x00-\x1f\x7f]/u.test(value))
@@ -67,7 +67,8 @@ export class Connections {
       platform: process.platform,
       openlive: {appId: e.BILI_APP_ID || '', hasAccessKeyId: !!e.BILI_ACCESS_KEY_ID,
         hasAccessKeySecret: !!e.BILI_ACCESS_KEY_SECRET, hasIdentityCode: !!e.BILI_IDENTITY_CODE},
-      netease: {useCatalog: e.BILISONGBOX_NCM_CLI === undefined || !!e.BILISONGBOX_NCM_CLI,
+      netease: {useWeb: this.engine.builtin && e.BILISONGBOX_NETEASE_WEB === '1',
+        useCatalog: e.BILISONGBOX_NCM_CLI === undefined || !!e.BILISONGBOX_NCM_CLI,
         dispatchConfigured: e.BILISONGBOX_NETEASE_HANDOFF !== undefined,
         dispatchEnabled: e.BILISONGBOX_NETEASE_HANDOFF === '1', canDispatch: ['darwin','win32'].includes(process.platform)},
       qqmusic: {hasApiKey: !!e.BILISONGBOX_QQ_API_KEY, dispatchConfigured:e.BILISONGBOX_QQ_UIA !== undefined, dispatchEnabled: e.BILISONGBOX_QQ_UIA === '1',
@@ -90,7 +91,11 @@ export class Connections {
       }
     } else {
       if (!['netease','qqmusic'].includes(group)) throw problem('没有这个连接', 404);
-      allowed = group === 'qqmusic' ? ['apiKey','clearApiKey'] : ['useCatalog'];
+      allowed = group === 'qqmusic' ? ['apiKey','clearApiKey'] : ['useCatalog', 'useWeb'];
+      if (group === 'netease' && body.useWeb !== undefined) {
+        if (!this.engine.builtin) throw problem('网易云网页模式需要点歌台内置播放器',400);
+        patch.BILISONGBOX_NETEASE_WEB = flag(body.useWeb,'网易云网页模式') ? '1' : '0';
+      }
       allowed.push('dispatchEnabled', 'useAsDefault');
       if (body.useAsDefault !== undefined && flag(body.useAsDefault, '默认平台')) nextSettings.defaultProvider = group;
       if (group === 'qqmusic') {

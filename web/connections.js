@@ -14,7 +14,7 @@ function cleanForm(form) {
     delete input.dataset.edited;
   }
 }
-const catalogLabel={'qq-api':'腾讯音乐官方目录','netease-cli':'网易云官方目录','web-index':'公开歌曲页索引',local:'已登记曲目'};
+const catalogLabel={'qq-api':'腾讯音乐官方目录','netease-cli':'网易云官方目录','netease-web':'网易云网页','web-index':'公开歌曲页索引',local:'已登记曲目'};
 function writeResult(node,text) {if(node.textContent!==text) node.textContent=text;}
 function installReply(pair) {
   const nonce=crypto.randomUUID();
@@ -115,9 +115,17 @@ export class ConnectionPanel {
         return result;
       },'已保存，观众点歌默认使用'+providerLabel[key]);
     }
+    for (const mode of ['web','cli']) {
+      const web=mode==='web';
+      id('netease-mode-'+mode).onclick=e=>action(e.currentTarget,async()=>{
+        await api('/connections/netease',{useWeb:web,useAsDefault:true},14000);
+        clearChallenge();
+        id('test-provider').value='netease';
+      },web?'已切换到网易云网页版，可直接测试查歌':'已切回原有目录设置');
+    }
     onForm('test-music-form',async()=>{
       const key=id('test-provider').value;
-      if (key==='netease') checkSavedCredentials();
+      if (key==='netease' && !stateOf().connections.netease.useWeb) checkSavedCredentials();
       const result=await api('/connections/'+key+'/test',{query:id('test-query').value.trim()},16000);
       if (key==='netease' && result.catalog?.authorized===true) clearChallenge();
       return result;
@@ -182,6 +190,16 @@ export class ConnectionPanel {
           ['access-secret',cfg.openlive.hasAccessKeySecret],['qq-key',cfg.qqmusic.hasApiKey]]) {
       id(name).placeholder=has?'已配置，留空保留原值':'尚未填写';
     }
+    const direct=channels.openlive;
+    const connectedNow=direct?.status==='connected' && direct.authenticatedAt;
+    const note=connectedNow ? (direct.lastEventAt>=direct.authenticatedAt
+      ? '官方直连已收到本房间弹幕，可关闭直播间网页。请保留播放音乐的点歌台。'
+      : '官方直连已连接。展开下方直连设置，点「测试接收」确认弹幕。')
+      : direct?.status==='reconnecting' || direct?.status==='degraded'
+        ? '官方直连正在重连或接收异常。使用网页备用时请确认直播间已静音。'
+        : s.source?.coverage?.mode==='logtail' ? '正在通过日志接收弹幕。请保持弹幕记录工具运行。'
+        : '已有开放平台项目可用官方直连。使用网页收弹幕时，请仅静音直播间，保留点歌台声音。';
+    writeResult(id('room-input-note'),note);
     badge(id('browser-status'),s.browser);
     badge(id('log-status'),channels.logtail);
     badge(id('official-status'),channels.openlive);
@@ -204,11 +222,27 @@ export class ConnectionPanel {
     id('test-song').textContent=builtin?'测试查歌与音源':'测试查歌与客户端';
     id('test-output').hidden=!!builtin;
     id('builtin-hint').hidden=!builtin;
-    writeResult(id('overlay-sound'),builtin?'音乐请采集点歌台所在浏览器。':'音乐请采集音乐客户端。');
+    writeResult(id('overlay-sound'),builtin?'歌单不出声，音乐输出请在点歌台设置。':'音乐请采集音乐客户端。');
+    writeResult(id('broadcast-guide'),cfg.platform==='win32'
+      ? 'Windows · 使用专用源时，请让直播软件单独控制该源的声音。若无信号，关闭专用源，检查 Windows 音量合成器中 Edge 或 Chrome 的输出设备，再用直播软件采集同一设备。'
+      : 'Mac · 若专用源没有声音，请关闭专用源，检查直播软件的「录屏与系统录音」权限并重新打开直播软件。');
     if(!builtin){
       writeResult(id('netease-play-note'),'请在网易云客户端登录自己的账号。');
       writeResult(id('qq-play-note'),'请在 QQ 音乐客户端登录自己的账号。');
     }
+    const web=!!cfg.netease.useWeb;
+    const extension=!!document.documentElement.dataset.neteaseExtension;
+    const connected=!!s.music.neteaseBrowser;
+    id('netease-modes').hidden=!builtin;
+    id('netease-mode-web').hidden=web;
+    id('netease-mode-cli').hidden=!web;
+    id('netease-cli').hidden=web;
+    if (id('netease-web').hidden===web) id('netease-web').hidden=!web;
+    id('netease-web-link').hidden=connected || !extension;
+    id('netease-web-unlink').hidden=!connected || !extension;
+    id('netease-check-login').hidden=!connected || !extension;
+    writeResult(id('netease-web-status'),connected?'扩展已连接。可以检查网页登录，再测试单曲。':
+      extension?'访客模式 · 尚未使用浏览器登录状态。':'访客模式 · 如需连接账号，请在 Chrome 或 Edge 加载本版 browser-extension 文件夹，再刷新点歌台。');
     field('netease-catalog',cfg.netease.useCatalog);
     for(const key of ['netease','qqmusic']){
       const card=document.querySelector('[data-music="'+key+'"]');
@@ -227,7 +261,7 @@ export class ConnectionPanel {
         writeResult(id('netease-key-state'),p.credentialsPending?'已保存新凭据，完成网易云目录授权后请测试查歌。'
           :p.profileCredentialsConfigured?'本机凭据已通过目录验证。':'');
       }
-      const catalog=key==='netease' && cfg.netease.useCatalog && p.cliDetected===false ? '未检测到官方目录工具'
+      const catalog=key==='netease' && !web && cfg.netease.useCatalog && p.cliDetected===false ? '未检测到官方目录工具'
         : p.catalogSource==='local'&&key==='qqmusic' ? '尚未配置查询 Key'
         : p.test?.catalog?.authorized===true ? '目录授权已通过'
         : p.test?.catalog?.authorized===false ? '需要重新授权' : catalogLabel[p.catalogSource] || '等待检测';

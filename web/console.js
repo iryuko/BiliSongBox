@@ -1,4 +1,5 @@
 import { createApi, idempotentPost } from './api.js';
+import { createMixer } from './mixer.js';
 import { LocalOutput } from './player.js';
 import { createFox } from './fox.js';
 import { Catalog } from './catalog.js';
@@ -22,6 +23,7 @@ let feedbackTimer;
 let refreshing;
 let refreshAgain = false;
 const output = new LocalOutput(audio, api, { onChange: renderAudio });
+const mixer = createMixer(audio,output,api,notify);
 const catalog = new Catalog(api, { fillQuery, run: action });
 const connections = new ConnectionPanel(api, action, () => state);
 
@@ -201,9 +203,11 @@ function clockTime(seconds) {
 function renderAudio({ received } = {}) {
   const button = id('enable-audio');
   const builtin=!!state?.music.builtin;
+  const other=builtin && !output.enabled && !output.activating && !!providers().find(p=>p.id==='local')?.available;
+  mixer.update({builtin,online,other,busy:!!state?.queue.length || state?.paused || !!id('sound-check').dataset.busy});
   const showLocal = builtin || !state || output.enabled || state.music.localTracks.length > 0 || state.queue.some(row=>row.provider==='local');
   button.hidden = !showLocal || (builtin && output.enabled);
-  disable(button, !online || output.enabled || output.activating);
+  disable(button, !online || other || output.enabled || output.activating);
   id('audio-caption').textContent = output.enabled ? '本机播放已启用' : output.activating ? '正在启用…' : builtin ? '启用播放' : '启用本机播放';
   id('audio-note').textContent = output.status || (builtin ? '点击一次启用播放，保持此标签页打开即可自动连播' : '启用后，本地歌曲将在此标签页播放');
   const current = output.active;
@@ -224,6 +228,11 @@ function renderAudio({ received } = {}) {
   if (builtin && now && !target) {
     id('playing-label').textContent=toggle.hidden?'正在加载音频':audio.paused?'已暂停':'正在播放';
     if (!toggle.hidden) id('audio-note').textContent=(current.source || '内置播放器')+' · 本标签页输出';
+  }
+  if (mixer.active()) id('audio-note').textContent='直播专用音频 · 请保持点歌台标签页打开';
+  if (other) {
+    id('audio-note').textContent='声音由其他标签页输出，请在启用播放的点歌台调节音量。';
+    if (now) id('playing-label').textContent=now.status==='playing'?'其他标签页正在播放':now.reason || '正在点播';
   }
   const check = id('check-output');
   check.hidden = !target;
@@ -448,6 +457,10 @@ id('request-form').addEventListener('submit',(event) => {
     return result;
   }, (result) => '已加入队列' + (result.seq ? ' · #' + result.seq : ''));
 });
+id('sound-check').addEventListener('click',e=>action(e.currentTarget,async()=>{
+  await output.enable();
+  await submit('/queue',{query:'星轨 SongBox',provider:'local',literal:true});
+},'正在试音，请查看直播软件的音量条'));
 id('enable-audio').addEventListener('click', () => action(id('enable-audio'), async () => {
   await output.enable();
   await output.poll();

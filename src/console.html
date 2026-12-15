@@ -77,6 +77,34 @@
           <div id="progress" class="progress" hidden><progress id="song-progress" value="0" max="1" aria-label="歌曲进度"></progress><span id="progress-time"></span></div>
         </div>
       </section>
+      <section class="mixer" id="mixer" aria-label="音乐输出" hidden>
+        <div class="mixer-bar">
+          <label class="volume-control">
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#speaker"></use></svg>
+            <span id="music-label">音乐音量</span>
+            <input id="music-volume" type="range" min="0" max="100" value="100" aria-labelledby="music-label">
+            <output id="music-level" for="music-volume">100%</output>
+          </label>
+          <label class="volume-control" id="monitor-control" hidden>
+            <span>主播监听</span>
+            <input id="monitor-volume" type="range" min="0" max="100" value="0" aria-label="主播监听">
+            <output id="monitor-level" for="monitor-volume">0%</output>
+          </label>
+          <button id="sound-check" class="button small outline" type="button" title="播放约 5 秒的内置示例，队列空闲时可用">试音</button>
+          <span id="broadcast-state" role="status">本机播放</span>
+        </div>
+        <details id="broadcast-panel">
+          <summary>直播专用音频<span class="chevron" aria-hidden="true"></span></summary>
+          <div class="broadcast-copy">
+            <p>在同一台电脑的直播姬或 OBS 添加一个「浏览器」源，粘贴下方地址并保持来源启用。画面透明，滚动歌单仍用原展示页。</p>
+            <div class="field-row"><input id="broadcast-url" aria-label="直播专用音频地址" readonly spellcheck="false">
+              <button type="button" class="button small outline" id="copy-broadcast">复制音频地址</button></div>
+            <label class="check-field"><input type="checkbox" id="broadcast-enable">启用专用源输出</label>
+            <p>接通后点「试音」，看直播软件的音量条。主播监听默认静音，确认没有重复采集点歌台后再调高。专用源断开时恢复本机播放。</p>
+            <p id="broadcast-guide"></p>
+          </div>
+        </details>
+      </section>
       <div class="workbench">
         <div class="primary-column">
           <p id="pause-reason" class="notice warning" hidden></p>
@@ -153,9 +181,20 @@
               <label for="room-id">直播间网址或房间号</label>
               <div class="field-row"><input id="room-id" name="roomId" placeholder="粘贴 live.bilibili.com 的房间网址" maxlength="250" autocomplete="off"><button class="button outline" type="submit" id="save-room">保存房间</button></div>
             </form>
+            <p class="field-note connection-result" id="room-input-note" role="status"></p>
           </section>
+          <details class="panel connection-details" id="official-details"><summary><strong>B 站开放平台直连 · 免直播间网页</strong><span id="official-status" class="tag"></span></summary>
+            <p class="muted">点歌台只向 B 站订阅弹幕，无需打开直播间播放器或配对弹幕扩展。需具备普通弹幕权限的开发者项目和主播身份码。使用短号时请按提示核对长房号。网易云网页登录仍需保留音乐扩展。</p>
+            <form id="official-form" class="form-stack">
+              <label for="identity-code">主播身份码</label><input type="password" id="identity-code" autocomplete="off" placeholder="来自 B 站互动玩法中心">
+              <label for="app-id">项目 ID</label><input id="app-id" inputmode="numeric" autocomplete="off">
+              <label for="access-id">开发者 Access Key ID</label><input type="password" id="access-id" autocomplete="off">
+              <label for="access-secret">开发者 Access Key Secret</label><input type="password" id="access-secret" autocomplete="off">
+              <div class="button-row wrap"><button type="submit" id="save-official" class="button primary">保存并连接官方弹幕</button><a class="text-link" href="https://play-live.bilibili.com/" target="_blank" rel="noopener noreferrer">领取身份码 ↗</a><a class="text-link" href="https://open-live.bilibili.com/open-manage" target="_blank" rel="noopener noreferrer">项目凭据 ↗</a></div>
+            </form><div id="official-diagnostics" class="source-diagnostics"></div>
+          </details>
           <section class="panel"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#message"></use></svg>从直播间网页接收</h2><span class="tag" id="browser-status"></span></div>
-            <p class="muted">让 Chrome 或 Edge 保持直播间标签页打开，观众发来的「点歌 歌名 歌手」会自动进入队列。歌手可省略。</p>
+            <p class="muted">保留 Chrome 或 Edge 直播间标签页，观众发「点歌 歌名 歌手」即可入队。歌手可省略。开播时请静音自己的直播间网页，保留点歌台声音。</p>
             <details id="extension-install" class="instructions"><summary>首次使用，安装浏览器扩展</summary>
               <ol><li>在 Chrome 打开 <code>chrome://extensions</code>，或在 Edge 打开 <code>edge://extensions</code>。</li>
               <li>启用「开发者模式」，点「加载已解压的扩展程序」，选择本项目的 <code>browser-extension</code> 文件夹。<button type="button" class="button small outline" id="copy-extension-path">复制文件夹路径</button></li>
@@ -167,31 +206,25 @@
           <details class="panel connection-details" id="log-details"><summary><strong>从弹幕日志接收</strong><span id="log-status" class="tag"></span></summary>
             <form id="log-form" class="form-stack"><label for="log-path">弹幕日志文件</label>
               <div class="field-row"><input id="log-path" name="logPath" placeholder="选择文件或粘贴完整路径" maxlength="4096" autocomplete="off"><button type="button" id="pick-log" class="button outline">选择文件</button></div>
-              <p class="field-note">保存后从文件末尾监听，识别到当前房间的新点歌就入队。清空路径并保存可停止监听该文件。</p>
+              <p class="field-note">请选择包含房号和弹幕正文的 JSONL 或 DanmuLog 文件。直播姬运行日志可能没有弹幕正文。保存后只读新增记录，清空路径并保存即可停止。</p>
               <button type="submit" id="save-settings" class="button primary">保存日志设置</button>
             </form>
             <div id="log-diagnostics" class="source-diagnostics"></div>
           </details>
-          <details class="panel connection-details" id="official-details"><summary><strong>B 站开放平台直连</strong><span id="official-status" class="tag"></span></summary>
-            <p class="muted">直连可以在关闭直播间网页后继续接收。开发者需有已开通普通弹幕的项目，主播在互动玩法中心取得自己的身份码。官方直连按长房号核对身份，使用短号时，连接提示里会给出平台返回的长房号，核对后在上方保存。</p>
-            <form id="official-form" class="form-stack">
-              <label for="identity-code">主播身份码</label><input type="password" id="identity-code" autocomplete="off" placeholder="来自 B 站互动玩法中心">
-              <label for="app-id">项目 ID</label><input id="app-id" inputmode="numeric" autocomplete="off">
-              <label for="access-id">开发者 Access Key ID</label><input type="password" id="access-id" autocomplete="off">
-              <label for="access-secret">开发者 Access Key Secret</label><input type="password" id="access-secret" autocomplete="off">
-              <div class="button-row wrap"><button type="submit" id="save-official" class="button primary">保存并连接官方弹幕</button><a class="text-link" href="https://play-live.bilibili.com/" target="_blank" rel="noopener noreferrer">领取身份码 ↗</a><a class="text-link" href="https://open-live.bilibili.com/open-manage" target="_blank" rel="noopener noreferrer">项目凭据 ↗</a></div>
-            </form><div id="official-diagnostics" class="source-diagnostics"></div>
-          </details>
         </div>
         <div class="settings-right">
         <section class="panel"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#signal"></use></svg>弹幕接收状态</h2></div><div id="source-brief"></div>
-          <p class="field-note">已配置的来源会同时监听。可以随时在点歌台用「主播加歌」排进同一条队列。</p>
+          <p class="field-note">已配置的来源会同时监听。点歌台的「主播加歌」始终可用。</p>
+          <details class="instructions"><summary>同一台电脑开播，怎么避免回声？</summary>
+            <p>在点歌台选择本机播放或直播专用音频。使用独立音频源时避免重复采集，主播监听可以先保持静音。</p>
+            <p>把所有播放自己直播的网页静音，关掉重复监听。等一个直播延迟后，用另一台戴耳机的设备检查。直播姬的扬声器滑块会改变推流里的桌面音量。</p>
+          </details>
         </section>
         <section class="panel">
           <div class="panel-head"><h2><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#screen"></use></svg>观众点歌单</h2>
             <a class="text-link" id="overlay-preview" target="_blank" rel="noopener" href="/overlay">预览 ↗</a>
           </div>
-          <p class="muted">把地址添加到 OBS 的「浏览器」来源，观众就能在直播画面看到滚动歌单。<span id="overlay-sound">音乐请采集点歌台所在浏览器。</span></p>
+          <p class="muted">把地址添加到 OBS 的「浏览器」来源，观众就能在直播画面看到滚动歌单。<span id="overlay-sound">音乐输出在点歌台设置。</span></p>
           <div class="form-stack">
             <div class="overlay-sizing">
               <label>宽度（像素）<input id="overlay-width" type="number" min="280" max="800" value="420"></label>
@@ -208,6 +241,25 @@
       <div id="music-pane" class="settings-grid" hidden>
         <div class="settings-right">
           <section class="panel music-card" data-music="netease"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#music"></use></svg>网易云音乐</h2><span class="tag" id="netease-badge"></span></div>
+            <div class="button-row wrap" id="netease-modes" hidden>
+              <button class="button outline" type="button" id="netease-mode-web">使用网页版（免 CLI）</button>
+              <button class="button small outline" type="button" id="netease-mode-cli" hidden>切回官方 CLI 目录</button>
+            </div>
+            <div id="netease-web" class="form-stack" hidden>
+              <strong>网易云网页版 · 试用</strong>
+              <p class="field-note">可直接测试查歌。需要账号时，在同一浏览器登录网易云，再点「连接浏览器」。播放权限以单曲测试为准。</p>
+              <div class="button-row wrap">
+                <a class="text-link" href="https://music.163.com/" target="_blank" rel="noopener noreferrer">登录网易云网页 ↗</a>
+                <button class="button primary" type="button" id="netease-web-link">连接浏览器</button>
+                <button class="button outline small" type="button" id="netease-check-login" hidden>检查网页登录</button>
+                <button class="button outline small" type="button" id="netease-web-unlink" hidden>断开浏览器</button>
+              </div>
+              <p class="field-note" id="netease-web-status" role="status"></p>
+              <p class="field-note" id="netease-account-state" role="status" hidden></p>
+              <p id="netease-extension-note" class="notice warning" role="status" hidden></p>
+              <p class="field-note">账号凭据留在浏览器。点「检查网页登录」只显示登录状态。测试和播放时才请求单曲音频地址。网页接口可能变动。</p>
+            </div>
+            <div id="netease-cli">
             <p class="muted">首次连接时配置下方凭据，完成目录授权，再测试查歌。<span id="netease-play-note">点歌台直接播放网易云提供的公开音频。部分单曲仅能查到歌名。</span></p>
             <details class="instructions" id="netease-key-details"><summary>配置网易云开放平台凭据</summary>
               <p>在「应用管理 → 云音乐CLI」右侧点「进入应用详情」，将 AppID 和 PrivateKey 分别复制到下方。首次使用时先点「初始化应用」。<a href="https://developer.music.163.com/st/developer/controlCenter/appManage" class="text-link" target="_blank" rel="noopener noreferrer">打开应用管理 ↗</a> · <a href="https://developer.music.163.com/st/developer/apply/account?type=INDIVIDUAL" class="text-link" target="_blank" rel="noopener noreferrer">首次入驻 ↗</a></p>
@@ -227,7 +279,9 @@
               </div>
               <label class="check-field"><input id="netease-dispatch" type="checkbox">轮到队首时调用网易云客户端播放</label>
               <button type="submit" id="save-netease" class="button primary">保存并使用网易云点歌</button>
-            </form><div id="netease-connection" class="connection-result" aria-live="polite"></div>
+            </form>
+            </div>
+            <div id="netease-connection" class="connection-result" aria-live="polite"></div>
           </section>
           <section class="panel music-card" data-music="qqmusic"><div class="panel-head"><h2><svg class="icon" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#music"></use></svg>QQ 音乐</h2><span class="tag" id="qqmusic-badge"></span></div>
             <p class="muted">输入腾讯签发的查询 Key。<span id="qq-play-note">此接口只提供歌曲信息，内置播放器会查找网易云或本地的同名同歌手版本。</span><a href="https://y.qq.com/n/ryqq_v2/qqmusic_skills" class="text-link" target="_blank" rel="noopener noreferrer">获取腾讯音乐查询 Key ↗</a></p>

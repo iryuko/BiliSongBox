@@ -445,3 +445,30 @@ input::placeholder,textarea::placeholder { color: var(--muted); opacity: 1; }
 .overlay-sizing label { min-width: 0; font-size: 13px; }
 .overlay-sizing input,.overlay-sizing select { margin-top: 7px; min-width: 0; width: 100%; }
 #output-result,#test-output-result { overflow-wrap: anywhere; }
+
+.mixer {
+  display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px;
+  margin-top:12px; padding:10px 20px; background:var(--panel);
+  border:1px solid var(--rim); border-radius:18px; box-shadow:var(--shadow); font-size:13px;
+}
+.mixer-bar,.volume-control,#broadcast-panel summary,.mixer .check-field { display:flex; align-items:center; }
+.mixer-bar { flex:1 1 440px; flex-wrap:wrap; gap:6px 18px; min-width:0; }
+.volume-control { gap:9px; font-weight:600; white-space:nowrap; flex:1 1 236px; max-width:350px; min-width:0; }
+.volume-control .icon { color:var(--accent); }
+.volume-control input { flex:1; min-height:32px; padding:0; background:none; accent-color:var(--accent); cursor:pointer; }
+.volume-control output { width:4ch; text-align:right; font-variant-numeric:tabular-nums; }
+#broadcast-state { color:var(--muted); font-size:12px; }
+#broadcast-state[data-live="true"] { color:var(--good); }
+#broadcast-panel { min-width:0; }
+#broadcast-panel[open] { flex-basis:100%; border-top:1px solid var(--edge); margin-top:5px; padding-top:6px; }
+#broadcast-panel summary { width:fit-content; min-height:34px; gap:12px; color:var(--accent); font-weight:650; list-style:none; cursor:pointer; }
+#broadcast-panel summary::-webkit-details-marker { display:none; }
+.broadcast-copy { display:grid; gap:10px; color:var(--quiet); line-height:1.65; padding:4px 0 7px; }
+.broadcast-copy .field-row { max-width:680px; min-width:0; }
+.broadcast-copy input[readonly] { font-size:13px; min-height:34px; padding-block:5px; }
+.mixer .check-field { gap:8px; font-weight:650; color:var(--ink); }
+.mixer input[type="checkbox"] { width:16px; height:16px; min-height:0; padding:0; accent-color:var(--accent); }
+@media(max-width:480px) {
+  .mixer { padding:9px 12px; }
+  .volume-control { flex-basis:100%; max-width:none; }
+}

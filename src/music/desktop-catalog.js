@@ -254,8 +254,7 @@ async function artistMatch(options,query,records,signal) {
   let artist = artists(records).filter(a=>text.endsWith(' '+normalize(a.name)) || text.startsWith(normalize(a.name)+' '))
     .sort((a,b)=>b.name.length-a.name.length)[0];
   if (!artist) {
-    const cover = records.find(r=>normalize(r?.name).startsWith(text+'(') || normalize(r?.name).startsWith(text+' ('));
-    const hint = normalize(cover?.name).match(/[(【](?:翻自|原唱|cover)\s*[:：]?\s*([^)】]{1,60})[)】]/iu)?.[1]?.trim();
+    const hint = artistHint(text,records);
     if (!hint) return [];
     artist = artists(records).find(a=>normalize(a.name)===hint);
     if (!artist) artist = artists(await ncmSongs(options,hint,signal)).find(a=>normalize(a.name)===hint);
@@ -267,6 +266,84 @@ async function artistMatch(options,query,records,signal) {
     throw classifyNcmError(result?.code,String(result?.message ?? ''));
   return matchTracks(query,ncmTracks(result.data.slice(0,100),options)
     .filter(t=>t.artist.split(' / ').some(name=>normalize(name)===normalize(artist.name))));
+}
+
+// Web results use public numeric IDs and two different shapes for songs.
+// Search and details never need (or receive) the listener's session.
+export async function neteaseWebGet(route, params, fetchImpl, signal) {
+  const url = new URL('/api/' + route, 'https://music.163.com');
+  url.search = new URLSearchParams(params);
+  let response, body;
+  try {
+    response = await fetchImpl(url,{headers:{accept:'application/json'},credentials:'omit',redirect:'error',signal});
+    if (response.ok) body = await response.json();
+    else await response.body?.cancel();
+  } catch {
+    signal?.throwIfAborted();
+    throw musicError('PROVIDER_UNAVAILABLE','暂时无法读取网易云网页，请检查网络');
+  }
+  if (!response.ok || body?.code !== 200) throw classifySearchError(response.ok ? body?.code : response.status,'');
+  return body;
+}
+
+function webTracks(songs,options) {
+  if (!Array.isArray(songs)) throw musicError('PROVIDER_UNAVAILABLE','网易云网页未返回歌曲列表');
+  return ncmTracks(songs.slice(0,100).map(r=>({
+    originalId:r?.id, name:r?.name, duration:r?.duration ?? r?.dt,
+    artists:r?.artists ?? r?.ar, album:r?.album ?? r?.al, originCoverType:r?.originCoverType
+  })),options);
+}
+
+function artistHint(text,records) {
+  for (const record of records) {
+    const name = normalize(record?.name);
+    const hint = name.match(/[(【](?:翻自|原唱|cover)\s*[:：]?\s*([^)】]{1,60})[)】]/iu)?.[1]?.trim();
+    if (hint && (text===name.split(/[(【]/u)[0].trim() || text.endsWith(' '+hint) || text.startsWith(hint+' ')))
+      return hint;
+  }
+}
+
+async function webSearch(options,query,signal) {
+  const get = (route, params)=>neteaseWebGet(route,params,options.fetchImpl,signal);
+  const search = (s,type,limit)=>get('search/get/web',{s,type,limit,offset:0});
+  const {result} = await search(query,1,50);
+  const songs = result?.songs ?? (result?.songCount===0 ? [] : null);
+  const tracks = webTracks(songs,options);
+  // The search page often omits the cover flag. Enrich just the plausible
+  // recordings in one request, preserving the platform's tie-breaking order.
+  const candidates = matchTracks(query,tracks);
+  if (candidates.length) {
+    const ids = candidates.map(t=>Number(t.id));
+    try {
+      const details = webTracks((await get('song/detail',{ids:JSON.stringify(ids)})).songs,options);
+      for (const track of tracks) {
+        const detail = details.find(d=>d.id===track.id && d.title===track.title && d.artist===track.artist);
+        if (detail?.originCoverType) track.originCoverType = detail.originCoverType;
+      }
+    } catch (err) {
+      signal?.throwIfAborted();
+      if (err.code==='RATE_LIMIT') throw err;
+    }
+    if (matchTracks(query,tracks).length) return tracks;
+  }
+  const text = normalize(query);
+  const names = tracks.flatMap(t=>t.artist.split(' / ')).map(normalize);
+  let hint = names.filter(n=>text.endsWith(' '+n) || text.startsWith(n+' '))
+    .sort((a,b)=>b.length-a.length)[0] || artistHint(text,songs);
+  // The caller folds "title - artist" to "title artist". If song search
+  // returned nothing, try the final word as a hint. It still needs to pass
+  // both an exact artist lookup and the original full-query match below.
+  const title = tracks.map(t=>normalize(t.title)).filter(n=>text.startsWith(n+' '))
+    .sort((a,b)=>b.length-a.length)[0];
+  if (!hint && title) hint = text.slice(title.length+1);
+  if (!hint && !tracks.length) hint = text.match(/\s(\S+)$/u)?.[1];
+  if (!hint) return tracks;
+  const found = (await search(hint,100,10)).result?.artists;
+  const artist = Array.isArray(found) && found.find(a=>normalize(a?.name)===hint && Number.isSafeInteger(a.id) && a.id>0);
+  if (!artist) return tracks;
+  const top = webTracks((await get('artist/top/song',{id:artist.id})).songs,options);
+  const extra = matchTracks(query,top.filter(t=>t.artist.split(' / ').some(a=>normalize(a)===hint)));
+  return [...extra,...tracks.filter(t=>!extra.some(e=>e.id===t.id))];
 }
 
 async function qqSearch(key, query, fetchImpl, signal) {
@@ -328,6 +405,7 @@ async function indexSearch(provider, key, query, fetchImpl, signal) {
 }
 
 export function catalogSource(provider, env) {
+  if (provider === 'netease' && env.BILISONGBOX_NETEASE_WEB === '1' && env.BILISONGBOX_PLAYER !== 'desktop') return 'netease-web';
   if (provider === 'netease' && env.BILISONGBOX_NCM_CLI) return 'netease-cli';
   if (provider === 'qqmusic' && env.BILISONGBOX_QQ_API_KEY) return 'qq-api';
   return env.BILISONGBOX_BRAVE_SEARCH_KEY ? 'web-index' : 'local';
@@ -335,6 +413,7 @@ export function catalogSource(provider, env) {
 
 function remoteSearch(source, provider, keyword, options, signal) {
   const {env, fetchImpl} = options;
+  if (source === 'netease-web') return webSearch(options, keyword, signal);
   if (source === 'netease-cli') return officialSearch(options, keyword, signal);
   if (source === 'qq-api') return qqSearch(env.BILISONGBOX_QQ_API_KEY, keyword, fetchImpl, signal);
   if (source === 'web-index') return indexSearch(provider, env.BILISONGBOX_BRAVE_SEARCH_KEY, keyword, fetchImpl, signal);
@@ -360,14 +439,14 @@ export async function checkCatalog(provider, query, local, options, signal) {
     const selection = best ? '。首选「'+best.title+'」 · '+best.artist+
       (options.builtin ? '' : best.clientOnly ? '，播放权限由桌面客户端核对' : best.playable===false ? '，目录受限，可启用客户端点播' : '') : '';
     return {...result, status:count ? 'ready' : 'no_results', count, matched,
-      ...(options.builtin && best && {best:{id:best.id,title:best.title,artist:best.artist}}),
-      authorized:source === 'web-index' ? null : true, searchVerified:true,
+      ...(options.builtin && best && {best:{id:best.id,title:best.title,artist:best.artist,...(best.durationMs && {durationMs:best.durationMs})}}),
+      authorized:source === 'web-index' || source === 'netease-web' ? null : true, searchVerified:true,
       detail:count ? '在线检索返回 ' + count + ' 首，符合点歌歌名和歌手的有 ' + matched + ' 首' + selection
         : '在线检索已接通。这次查询没有返回可识别的单曲，可以换一个歌名'};
   } catch (err) {
     signal?.throwIfAborted();
     const status = {LOGIN_REQUIRED:'login_required', RATE_LIMIT:'rate_limited'}[err.code] || 'unavailable';
-    return {...result, status, authorized:status === 'login_required' && source !== 'web-index' ? false : null,
+    return {...result, status, authorized:status === 'login_required' && source !== 'web-index' && source !== 'netease-web' ? false : null,
       detail:err.status ? err.message : '暂时无法读取音乐检索服务'};
   }
 }

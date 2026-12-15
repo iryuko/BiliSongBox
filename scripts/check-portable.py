@@ -64,7 +64,8 @@ def check_run(stage, port, log, expected=None):
             assert "主播加歌" in client.open(root + "/console").read().decode()
             assert client.open(root + "/assets/icons.svg").status == 200
             if expected is None:
-                for asset in ("palette.css", "console.css", "companion.css", "theme.js", "fox.js", "mark.svg"):
+                for asset in ("palette.css", "console.css", "companion.css", "theme.js", "fox.js", "mark.svg",
+                              "mixer.js", "audio.js", "audio-worklet.js"):
                     with client.open(root + "/assets/" + asset) as response:
                         assert response.status == 200 and response.read(1), asset
                 for name in ("companion", "fox", "fox-cue", "fox-request", "fox-listen", "fox-sing",
@@ -74,6 +75,12 @@ def check_run(stage, port, log, expected=None):
             state = json.load(client.open(root + "/api/v1/state"))
             assert state["music"]["builtin"] and state["version"] == health["version"]
             assert state["desktopTarget"] is None
+            assert state["connections"]["netease"]["useWeb"]
+            assert any(p["id"] == "netease" and p["catalogSource"] == "netease-web"
+                       for p in state["music"]["providers"])
+            with client.open(root + "/audio") as receiver:
+                assert b"/assets/audio.js" in receiver.read()
+                assert not receiver.headers.get("Set-Cookie")
             assert "观众点歌单" in client.open(root + "/console").read().decode()
             tracks = {row["title"]: row for row in state["music"]["localTracks"]}
             assert {"星轨", "雨后"} <= tracks.keys()
@@ -94,6 +101,9 @@ def check_run(stage, port, log, expected=None):
                 assert row["seq"] == sequence and row["requestId"] and row["query"] == "星轨 SongBox"
             else:
                 assert identity == expected
+                if os.getenv("BILISONGBOX_TEST_BROWSER"):
+                    subprocess.run(["node", str(Path(__file__).with_name("check-packaged-output.js")), root],
+                                   check=True, timeout=70)
             return identity
         finally:
             if process.poll() is None:
@@ -114,7 +124,11 @@ def main(archive):
             assert "BiliSongBox/.env" not in names
         extract(archive, dest)
         stage = dest / "BiliSongBox"
-        assert (stage / "browser-extension/manifest.json").is_file()
+        extension = stage / "browser-extension"
+        manifest = json.loads((extension / "manifest.json").read_text(encoding="utf-8"))
+        assert "cookies" not in manifest["permissions"]
+        for script in ("room.js", "console.js", "netease.js", "background.js", "room-audio.js"):
+            assert (extension / script).is_file()
         node = stage / "runtime" / ("node.exe" if WINDOWS else "node")
         subprocess.run([node, "--input-type=module", "-e",
                         "import{findNcmCli}from'./src/music/native/netease-cli.js';"
@@ -131,7 +145,7 @@ def main(archive):
         except Exception:
             print(log.read_text(encoding="utf-8", errors="replace") if log.exists() else "", flush=True)
             raise
-        print("Verified native unzip, bundled CLI, launcher without system Node/npm, console, sample audio and queue persistence.")
+        print("Verified native unzip, bundled CLI, launcher without system Node/npm, web catalog, extension, broadcast assets, sample audio and queue persistence.")
 
 
 if __name__ == "__main__":

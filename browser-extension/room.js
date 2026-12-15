@@ -4,6 +4,9 @@
   const rowSelector = '.danmaku-item, .chat-item[data-danmaku]';
   const ignored = '.system-msg, .welcome-msg, .gift-item, .super-chat-item, .superchat-item, .guard-buy';
   const currentRoom = () => /^\/(?:blanc\/)?([1-9]\d{0,18})\/?$/.exec(location.pathname)?.[1];
+  chrome.runtime.onMessage.addListener((message,sender,reply)=>{
+    if (sender.id===chrome.runtime.id && message?.type==='songbox:current-room') reply(currentRoom() || null);
+  });
   let current;
 
   function dropBatch(page) {
