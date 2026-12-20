@@ -3,7 +3,7 @@ import { readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { normalize } from '../core/commands.js';
+import { matchTracks, normalize } from '../core/commands.js';
 import { problem } from '../core/queue.js';
 
 const bundled = fileURLToPath(new URL('../../media/', import.meta.url));
@@ -19,8 +19,12 @@ export class LocalPlayer {
     this.now = now;
     this.library = new Map();
     this.snapshotValue = idle();
-    const dirs = new Set([bundled, ...(musicDir ? [path.resolve(musicDir)] : [])]);
-    for (const directory of dirs) {
+    this.dirs = new Set([bundled, ...(musicDir ? [path.resolve(musicDir)] : [])]);
+    this.rescan();
+  }
+  rescan() {
+    const tracks = new Map();
+    for (const directory of this.dirs) {
       const base = realpathSync(directory);
       for (const entry of readdirSync(base, { withFileTypes: true })) {
         const ext = path.extname(entry.name);
@@ -31,7 +35,7 @@ export class LocalPlayer {
           .update(base + '\\0' + entry.name)
           .digest('hex')
           .slice(0, 24);
-        this.library.set(id, {
+        tracks.set(id, {
           track: {
             id,
             title: split < 0 ? stem : stem.slice(0, split),
@@ -42,15 +46,18 @@ export class LocalPlayer {
         });
       }
     }
+    this.library = tracks;
   }
   listTracks() {
     return [...this.library.values()].map((x) => x.track);
   }
   async search(query) {
     const parts = normalize(query).split(/\s+/).filter(Boolean);
-    return this.listTracks().filter((t) =>
+    const library = this.listTracks();
+    const hits = library.filter((t) =>
       parts.every((word) => normalize(t.title + ' ' + t.artist).includes(word)),
     );
+    return hits.length ? hits : matchTracks(query,library);
   }
   mediaPath(id) {
     const item = this.library.get(id);
@@ -120,15 +127,17 @@ export class LocalPlayer {
   }
   clearJob() {
     this.stream?.controller.abort();
+    this.artwork = null;
     this.stream = null;
     this.job = null;
   }
-  assign(trackId,attemptId,{stream,fileId,durationMs,source}) {
+  assign(trackId,attemptId,{stream,fileId,durationMs,source,artwork,audioProvider}) {
     if (!this.live()) throw Object.assign(new Error('播放页已断开，请重新启用播放'),{code:'UNPLAYABLE'});
     this.clearJob();
+    this.artwork = artwork || (fileId ? {fileId} : null);
     if (stream) {
       const controller=new AbortController();
-      this.stream={url:stream,attemptId,controller,signal:controller.signal};
+      this.stream={url:stream,audioProvider,attemptId,controller,signal:controller.signal};
     }
     const url = stream ? '/media/stream/'+attemptId : '/media/'+fileId;
     this.job = {attemptId,trackId,action:'play',url,source,durationMs};

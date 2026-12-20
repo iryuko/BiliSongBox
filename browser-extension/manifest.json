@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BiliSongBox 直播间点歌",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "接收 B 站弹幕点歌，可自动静音已配对的直播间，避免直播回声。经你同意后，可用本浏览器的网易云网页登录状态为本机点歌台请求播放。",
   "optional_host_permissions": ["https://music.163.com/*"],
   "permissions": ["storage"],

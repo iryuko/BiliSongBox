@@ -6,8 +6,10 @@
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/palette.css">
   <link rel="stylesheet" href="/assets/companion.css">
+  <link rel="stylesheet" href="/assets/artwork.css">
   <link rel="stylesheet" href="/assets/overlay.css">
-  <script type="module" src="/assets/overlay.js"></script>
+  <!--initial-opacity-->
+  <script type="module" src="/assets/overlay.js?v=2"></script>
 </head>
 <body>
   <main class="overlay-card" aria-label="直播点歌">
@@ -17,8 +19,16 @@
         <h1 id="overlay-title">正在连接</h1>
         <p id="overlay-byline" hidden></p>
       </div>
-      <div class="companion" aria-hidden="true"></div>
+      <div class="track-art">
+        <div id="overlay-cover" class="song-cover" hidden></div>
+        <div class="companion" aria-hidden="true"></div>
+      </div>
     </header>
+    <div id="overlay-progress" hidden>
+      <progress id="overlay-position" value="0" max="1" aria-label="歌曲进度"></progress>
+      <span id="overlay-time"></span>
+    </div>
+    <div id="overlay-gift-rule" hidden></div>
     <section id="upcoming" aria-labelledby="upcoming-label" hidden>
       <h2 id="upcoming-label">接下来 <span id="song-count"></span></h2>
       <div class="window"><div id="reel"><ol id="upcoming-tracks"></ol><ol id="seam" aria-hidden="true"></ol></div></div>

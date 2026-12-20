@@ -509,3 +509,27 @@ test('跨音源查找中重启，保留原单顺序，从尚未查完的平台�
   ]);
   assert.deepEqual(calls,['netease 第二首','netease 第一首','local 第二首','local 第一首']);
 });
+
+test('曲库选择按文件编号持久化，重复提交与播放中重启均不改选其他录音',async t=>{
+  const {QueueEngine}=await api();
+  const dir=mkdtempSync(path.join(tmpdir(),'songbox-selection-'));
+  const recordings=[track('first','春天'),track('second','春天')];
+  const provider={id:'local',listTracks:()=>recordings,live:()=>false};
+  const options={providers:[provider],builtin:true,dbPath:path.join(dir,'queue.sqlite')};
+  let q=new QueueEngine(options);
+  t.after(async()=>{await q.close();rmSync(dir,{recursive:true,force:true});});
+  const select={manual:true,provider:'local',literalQuery:'春天 歌手',trackId:'second'};
+  const {seq}=q.accept(event('select'),null,select);
+  assert.equal(q.row(seq).track.id,'second');
+  q.store.update(seq,{status:'playing',attemptId:'playing-before-restart',positionMs:5800});
+  await q.close();
+  q=new QueueEngine(options);
+  assert.equal(q.row(seq).track.id,'second');
+  assert.equal(q.row(seq).status,'ready');
+  assert.equal(q.row(seq).attemptId,null);
+  assert.equal(q.row(seq).positionMs,-1);
+  recordings.pop();
+  assert.equal(q.accept(event('select'),null,select).seq,seq);
+  assert.throws(()=>q.accept(event('other'),null,select),/请重新选择/);
+  assert.equal(q.rows().length,1);
+});

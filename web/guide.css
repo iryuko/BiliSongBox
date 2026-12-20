@@ -1,0 +1,92 @@
+/* Keep navigation, forms and the on-air controls consistent with the console. */
+#connect-pane { display: grid; gap: var(--gap); padding-bottom: 30px; }
+.guide-progress {
+  position: sticky; z-index: 3; top: 10px; display: grid; grid-template-columns: repeat(4,minmax(0,1fr));
+  padding: 6px; background: var(--panel); border: 1px solid var(--rim); border-radius: 18px;
+  box-shadow: var(--shadow); backdrop-filter: blur(14px);
+}
+.guide-progress button {
+  text-align: left; padding: 9px clamp(10px,1.5cqi,24px); display: grid;
+  grid-template-columns: auto 1fr; align-items: center; gap: 1px 12px; font-weight: 650;
+  background: none; border: 0; border-radius: 12px; min-width: 0;
+}
+.guide-progress button:hover { background: var(--wash); }
+.guide-progress b {
+  grid-row: 1/3; display: grid; place-items: center; width: 30px; height: 30px;
+  border-radius: 50%; background: var(--wash); color: var(--accent); font-size: 14px;
+}
+.guide-progress small { font-size: 12px; font-weight: 500; color: var(--muted); }
+.guide-progress .ready b { background: var(--mint); color: var(--good); }
+.guide-progress .ready small { color: var(--good); }
+.guide-step { display: grid; grid-template-columns: minmax(0,1.75fr) minmax(240px,1fr); gap: clamp(18px,3cqi,42px); align-items: start; scroll-margin-top: 102px; }
+.guide-work,.guide-help { min-width: 0; }
+.guide-work > h2 { display: flex; align-items: center; gap: 11px; font-size: 21px; }
+.guide-work > h2 span { font-size: 14px; letter-spacing: .02em; color: var(--accent); font-weight: 700; border-bottom: 3px solid var(--coral); }
+.guide-work .purpose { margin: 7px 0 20px; color: var(--quiet); font-size: 14px; }
+.guide-help { background: color-mix(in srgb,var(--wash) 66%,transparent); padding: 20px; border-radius: 16px; color: var(--quiet); font-size: 13px; line-height: 1.7; }
+.guide-help h3 { font-size: 15px; margin-bottom: 10px; color: var(--accent); }
+.guide-help ol { padding-left: 1.35em; }
+.guide-help li { padding-inline-start: 3px; }
+.guide-help li + li { margin-top: 7px; }
+.guide-help li::marker { font-weight: 650; color: var(--accent); }
+.guide-help p { margin-top: 13px; border-top: 1px solid var(--edge); padding-top: 12px; overflow-wrap: anywhere; }
+.guide-options { display: flex; gap: 8px 20px; flex-wrap: wrap; margin: 13px 0 17px; }
+.guide-options label,#grant-notice,.guide-step .check-field { display: flex; align-items: center; gap: 8px; color: var(--quiet); font-size: 13px; font-weight: 550; }
+#grant-notice { overflow-wrap: anywhere; }
+.guide-step input[type="checkbox"] { width: 16px; height: 16px; margin: 0; padding: 0; min-height: 0; flex: none; accent-color: var(--accent); }
+#connect-all { padding-inline: 19px; }
+#guide-report { margin-top: 12px; padding: 10px 12px; background: var(--wash); border-radius: 10px; font-size: 13px; }
+#guide-report.problem { color: var(--danger); background: var(--rose-panel); }
+.guide-step .panel { border: 0; background: transparent; padding: 0; box-shadow: none; border-radius: 0; }
+.guide-step .panel-head { margin-bottom: 12px; }
+.guide-step .panel-head h2 { font-size: 16px; }
+.guide-step .panel-head h2 .icon { width: 18px; height: 18px; }
+.guide-step .panel + .panel,.guide-step .guide-work > details,.guide-step #gift-panel,.guide-step #official-details {
+  margin: 17px 0 0; padding-top: 15px; border-top: 1px solid var(--edge);
+}
+.guide-step .guide-work > details > summary,.guide-step .connection-details > summary strong { font-size: 14px; }
+.guide-step .guide-work > details[open] > summary { margin-bottom: 15px; }
+.guide-step .form-stack > .button { justify-self: start; }
+#guide-music #netease-web:not([hidden]) ~ #netease-connection,
+#guide-music #netease-web > strong,#guide-music #netease-web-intro { display: none; }
+#guide-music #netease-web-privacy { font-size: 12px; }
+#guide-music .music-card .panel-head { margin-bottom: 8px; }
+#guide-netease #netease-modes { justify-content: flex-start; }
+#guide-music #guide-netease { display: flex; flex-direction: column; }
+#guide-music #netease-modes { order: 3; }
+#guide-music #netease-mode-cli { color: var(--muted); font-weight: 500; padding: 2px 0; background: transparent; border: 0; }
+#guide-music #netease-web { margin-top: 0; }
+#guide-music #test-panel .form-stack { display: grid; grid-template-columns: minmax(132px,1fr) minmax(0,1.8fr); gap: 5px 12px; }
+#guide-music #test-panel label { grid-row: 1; margin: 0; }
+#guide-music #test-panel :is(.button-row,p) { grid-column: 1/-1; }
+#guide-music #test-panel select { min-width: 0; }
+#guide-gifts #gift-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#guide-gifts .button-row:has(#guide-gift-info) { align-items: baseline; }
+#guide-audio .mixer { background: transparent; border: 0; box-shadow: none; padding: 0; }
+#guide-audio .mixer-bar { flex-basis: 100%; }
+#guide-audio .guide-work > a { margin-top: 18px; }
+#connect-pane :is(input,summary,button) { scroll-margin-top: 105px; }
+@container desk (max-width: 760px) {
+  .guide-step { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .guide-help { padding: 14px 16px; }
+  .guide-progress button { gap: 2px 6px; font-size: 14px; padding: 7px; }
+  .guide-progress b { width: 24px; height: 24px; }
+}
+@container desk (max-width: 570px) {
+  .guide-progress { top: 4px; padding: 3px; }
+  .guide-progress button { text-align: center; display: block; padding: 8px 0; font-size: 13px; }
+  .guide-progress small { display: block; font-size: 11px; line-height: 1.4; }
+  .guide-progress b { display: none; }
+  #connect-pane .field-row { flex-wrap: wrap; }
+  #guide-gifts #gift-mode,#guide-music #test-panel .form-stack { grid-template-columns: minmax(0,1fr); }
+  #guide-music #test-panel label { grid-row: auto; }
+  #guide-live .field-row input { flex-basis: 100%; }
+  .guide-step .guide-work > details { overflow-wrap: anywhere; }
+  #guide-audio .volume-control input { min-width: 0; }
+  .guide-step { scroll-margin-top: 89px; }
+}
+
+@media (max-width: 760px) {
+  .guide-progress { top: 64px; }
+  .guide-step,#connect-pane :is(input,summary,button) { scroll-margin-top: 154px; }
+}

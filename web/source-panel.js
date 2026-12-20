@@ -2,6 +2,7 @@ import { element } from './view.js';
 
 export const sourceNames = {browser:'直播间网页',logtail:'弹幕日志',openlive:'开放平台'};
 const labels = {unpaired:'未配对',unconfigured:'未配置','waiting-page':'等待打开房间','page-connected':'等待弹幕列表',
+  'waiting-log':'等待新弹幕',
   listening:'正在监听',receiving:'上一条已入队',standby:'备用监听',disconnected:'页面已断开',
   connecting:'连接中',connected:'正在监听',reconnecting:'重连中',stopped:'已停止',degraded:'接收异常',error:'连接失败'};
 export function statusOf(channel) {return labels[channel?.status] || channel?.status || '未配置';}

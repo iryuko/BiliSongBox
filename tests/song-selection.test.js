@@ -78,3 +78,55 @@ test('优先完整原版，已登记的其他歌手和慢速版不覆盖原唱�
   assert.deepEqual(matchTracks('vice slowed Proof Nation',rows).map(t=>t.id),['2']);
   assert.deepEqual(matchTracks('viceproofnation',rows),[]);
 });
+
+test('清水河优先补成平台前排一致的探清水河，指定歌手时精确匹配原请求',async t=>{
+  const titles=[record(11,'探清水河','张云雷',1),record(12,'探清水河','曹云金',1),
+    record(13,'探清水河','晓月老板',1),record(14,'探清水河 (Live)','其他歌手',1),
+    record(15,'探清水河','翻唱',2),record(16,'清水河','杨恒',0)];
+  const {request}=queue(t,()=>titles);
+  const row=await request('清水河');
+  assert.equal(row.track?.id,'11');
+  assert.equal(row.track.corrected,true);
+  assert.equal(row.query,'清水河');
+  assert.equal(row.status,'ready');
+  assert.equal((await request('清水河 曹云金')).track?.id,'12');
+  assert.equal((await request('清水河 - 杨恒')).track?.id,'16');
+  assert.equal((await request('清水河 错误歌手')).track,null);
+});
+
+test('补字、漏字和单个错字只在标题核对，歌手、版本、短词及专辑不得模糊匹配',()=>{
+  const track={id:'a',title:'探清水河',artist:'张云雷',provider:'netease',originCoverType:1};
+  const first=(query,rows=[track])=>matchTracks(query,rows)[0]?.id;
+  for (const q of ['清水河','探清河','探青水河','探清河水','清水河 张云雷','张云雷 清水河','清水河 - 张云雷'])
+    assert.equal(first(q),'a',q);
+  for (const q of ['水河','探','探清水河 李','清水河 李','清水河 - 张云','清水河 张云蕾','清水河 Live'])
+    assert.equal(first(q),undefined,q);
+  const rejects=[{...track,originCoverType:2},{...track,album:'音乐会 Live'},{...track,title:'清水河 (DJ版)'},
+    {...track,title:'无关',album:'清水河'},{...track,title:'清水河畔的故事'}];
+  for(const row of rejects) assert.equal(first('清水河',[row]),undefined);
+  assert.equal(first('清水河',[track,{...track,id:'exact',title:'清水河',originCoverType:0}]),'exact');
+  assert.equal(first('清水河',[{...track,id:'similar',title:'清水湖畔'},track]),'a');
+  const english={id:'en',title:'Hotel California',artist:'Eagles'};
+  assert.equal(first('Hotel Californa Eagles',[english]),'en');
+  assert.equal(first('Hotel California Eagle',[english]),undefined);
+  assert.equal(first('vice',[{id:'v',title:'Voice'}]),undefined);
+});
+
+test('跨音源查歌时次选平台的完整歌名优先于首选平台的低置信补全，找不到更好的则沿用补全',async t=>{
+  const providers=[
+    {id:'netease',searchInBackground:true,async search(){return [{id:'first',title:'探清水河',artist:'张云雷'}];}},
+    {id:'qqmusic',searchInBackground:true,async search(){return [{id:'second',title:'清水河',artist:'歌手'}];}},
+    {id:'local',searchInBackground:true,async search(){return [];}},
+  ];
+  const q=new QueueEngine({dbPath:':memory:',providers,builtin:true});
+  t.after(()=>q.close());
+  q.pause();
+  const ask=text=>q.accept({id:text,text:'点歌 '+text,roomId:'1'}).seq;
+  const exact=ask('清水河'),corrected=ask('清水河 张云雷'),manual=ask('wy 清水河');
+  for(let i=0;i<6;i++){
+    await q.tick();
+    await Promise.all([...q.searches.values()].map(j=>j.promise));
+  }
+  assert.deepEqual([exact,corrected,manual].map(seq=>q.row(seq).track?.id),['second','first','first']);
+  assert.deepEqual([exact,corrected,manual].map(seq=>q.row(seq).provider),['qqmusic','netease','netease']);
+});

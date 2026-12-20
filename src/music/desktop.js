@@ -95,7 +95,7 @@ function createProvider(id, options, native) {
   }
   async function desktopStatus(signal) {
     if (options.builtin) return {dispatchEnabled:false,playbackConfirmed:null,
-      detail:id==='netease' ? '内置播放器在轮到歌曲时检查公开音频' : '查询 Key 只有详情页，播放时会查找网易云或本地同曲'};
+      detail:id==='netease' ? '内置播放器在轮到歌曲时检查公开音频' : '匹配到曲目后，内置播放器会向 QQ 音乐请求完整音频'};
     const capabilities = await native.probe(id, signal);
     const view = nativeView || current;
     const playbackConfirmed = current && !current.released && !terminal.has(current.state)
@@ -231,8 +231,8 @@ function createProvider(id, options, native) {
         .run(id, track.id, JSON.stringify(track));
       return track;
     },
-    async search(query, {signal} = {}) {
-      const tracks = await searchCatalog(id, query, listTracks(), accounts && catalogSource(id,options.env) !== 'netease-web' ? accounts.searchContext() : options, signal);
+    async search(query, {signal,originalQuery=query} = {}) {
+      const tracks = await searchCatalog(id, originalQuery, listTracks(), accounts && catalogSource(id,options.env) !== 'netease-web' ? accounts.searchContext() : options, signal);
       for (const t of tracks) {
         recentTracks.delete(t.id);
         recentTracks.set(t.id, t);

@@ -1,8 +1,12 @@
 import { DatabaseSync } from 'node:sqlite';
+import { giftSchema } from './gifts.js';
 
 const waiting = "'received','resolving','choice','ready','starting','playing'";
 const playOrder = "(status IN ('starting','playing')) DESC, COALESCE(playOrder,seq), seq";
 const activeByPlayOrder = `SELECT * FROM requests WHERE status IN (${waiting}) ORDER BY ${playOrder}`;
+const historyLimit = 30;
+const cleanupInterval = 100;
+const replayWindowMs = 30 * 86400000;
 const editable = new Set([
   'provider',
   'searchPlan',
@@ -31,7 +35,8 @@ function unpack(row) {
 }
 
 export class Store {
-  constructor(dbPath) {
+  constructor(dbPath, now = Date.now) {
+    this.now = now;
     this.db = new DatabaseSync(dbPath);
     this.db.exec(`PRAGMA journal_mode=WAL;
       PRAGMA busy_timeout=3000;
@@ -48,6 +53,10 @@ export class Store {
       CREATE INDEX IF NOT EXISTS requests_status_seq ON requests(status,seq);
       CREATE TABLE IF NOT EXISTS seen (key TEXT PRIMARY KEY, seq INTEGER, reason TEXT, createdAt INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS commands (id TEXT PRIMARY KEY, result TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS playback_history (
+        seq INTEGER PRIMARY KEY, playedAt INTEGER NOT NULL, provider TEXT NOT NULL,
+        status TEXT NOT NULL, heard INTEGER NOT NULL, random INTEGER NOT NULL, track TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS trace (
         id INTEGER PRIMARY KEY, requestId TEXT NOT NULL, at INTEGER NOT NULL, status TEXT, reason TEXT
       );
@@ -70,9 +79,11 @@ export class Store {
         CREATE TABLE IF NOT EXISTS queue_moves (
           requestId TEXT PRIMARY KEY, seq INTEGER NOT NULL, direction TEXT NOT NULL, neighborSeq INTEGER NOT NULL
         );`);
+      this.db.exec(giftSchema);
       if (this.db.prepare('PRAGMA user_version').get().user_version === 0)
         this.db.exec('PRAGMA user_version=1');
     });
+    this.cleanupIfDue();
   }
   transaction(fn) {
     this.db.exec('BEGIN IMMEDIATE');
@@ -123,10 +134,68 @@ export class Store {
     const write = this.db.prepare('UPDATE requests SET playOrder=? WHERE seq=?');
     affected.forEach((row, index) => write.run(positions[index], row.seq));
   }
+  playbackRows(limit,includeSkips) {
+    return this.db.prepare(`SELECT * FROM (
+        SELECT seq,COALESCE(attemptAt,createdAt) AS playedAt,provider,status,positionMs>0 AS heard,
+          json_type(searchPlan,'$.random') IS NOT NULL AS random,track
+        FROM requests WHERE track IS NOT NULL AND status IN ('done','skipped')
+        UNION ALL
+        SELECT seq,playedAt,provider,status,heard,random,track FROM playback_history
+      ) WHERE status='done' OR heard OR ? ORDER BY playedAt DESC,seq DESC LIMIT ?`)
+      .all(Number(includeSkips),limit);
+  }
+  recentlyPlayed(limit,includeSkips=false) {
+    if (!limit) return [];
+    return this.playbackRows(limit,includeSkips)
+      .map(({provider,track,status,random})=>({provider,track:JSON.parse(track),status,random}));
+  }
+  cleanupIfDue() {
+    // Count persisted completions, including those made by older builds.
+    // Retained rows from the previous sweep must not count twice.
+    const completed = () => this.db.prepare("SELECT count(*) AS n FROM requests WHERE status='done'").get().n;
+    try {
+      const count = completed() - this.setting('cleanupBaseline',0);
+      this.historyCleanup = {count,interval:cleanupInterval,keep:historyLimit};
+      if (count < cleanupInterval) return;
+      this.transaction(() => {
+        // Unheard skips count for roaming but not for regular playlists.
+        // Preserve both windows, even if a long run of skips separates them.
+        const recent = [...this.playbackRows(200,true), ...this.playbackRows(30,false)];
+        const {seq} = this.db.prepare(`SELECT seq FROM requests WHERE status NOT IN (${waiting})
+          ORDER BY seq DESC LIMIT 1 OFFSET ?`).get(historyLimit);
+        const expired = "status IN ('done','skipped','cancelled','failed') AND seq<=?";
+        this.db.prepare(`DELETE FROM trace WHERE requestId IN (SELECT requestId FROM requests WHERE ${expired})`).run(seq);
+        this.db.prepare(`DELETE FROM queue_moves WHERE seq IN (SELECT seq FROM requests WHERE ${expired})`).run(seq);
+        this.db.prepare(`DELETE FROM requests WHERE ${expired}`).run(seq);
+        this.db.exec('DELETE FROM playback_history');
+        const retained = new Set(this.db.prepare("SELECT seq FROM requests WHERE status IN ('done','skipped')").all().map(r=>r.seq));
+        const save = this.db.prepare(`INSERT INTO playback_history
+          (seq,playedAt,provider,status,heard,random,track) VALUES (?,?,?,?,?,?,?)`);
+        for (const row of recent) {
+          if (retained.has(row.seq)) continue;
+          const {id,title,artist,roamSource} = JSON.parse(row.track);
+          save.run(row.seq,row.playedAt,row.provider,row.status,row.heard,row.random,
+            JSON.stringify({id,title,artist,roamSource}));
+          retained.add(row.seq);
+        }
+        // Keep active and visible receipts regardless of age, and keep
+        // recent receipts even after removing their detailed tasks.
+        this.db.prepare(`DELETE FROM seen WHERE createdAt < ?
+          AND (seq IS NULL OR NOT EXISTS (SELECT 1 FROM requests WHERE requests.seq=seen.seq))`)
+          .run(this.now()-replayWindowMs);
+        this.setSetting('cleanupBaseline',completed());
+      });
+      this.historyCleanup.count = 0;
+    } catch (error) {
+      // Completion has already committed. Retry without interrupting playback.
+      this.historyCleanup = {retry:true};
+      console.warn('点歌记录自动清理未完成，下次播完或启动时重试。',error.code);
+    }
+  }
   history() {
     return this.db
-      .prepare('SELECT * FROM requests WHERE status NOT IN (' + waiting + ') ORDER BY seq DESC LIMIT 30')
-      .all()
+      .prepare('SELECT * FROM requests WHERE status NOT IN (' + waiting + ') ORDER BY seq DESC LIMIT ?')
+      .all(historyLimit)
       .map(unpack);
   }
   update(seq, fields, states) {
@@ -136,11 +205,11 @@ export class Store {
       jsonFields.has(key) && fields[key] !== null ? JSON.stringify(fields[key]) : fields[key],
     );
     const clause = states ? ' AND status IN (' + states.map(() => '?').join(',') + ')' : '';
-    return (
-      this.db
-        .prepare('UPDATE requests SET ' + keys.map((key) => key + '=?').join(',') + ' WHERE seq=?' + clause)
-        .run(...values, seq, ...(states || [])).changes > 0
-    );
+    const changed = this.db
+      .prepare('UPDATE requests SET ' + keys.map((key) => key + '=?').join(',') + ' WHERE seq=?' + clause)
+      .run(...values, seq, ...(states || [])).changes > 0;
+    if (changed && fields.status==='done') this.cleanupIfDue();
+    return changed;
   }
   close() {
     this.db.close();

@@ -1,16 +1,32 @@
 (() => {
   if (window !== window.top || location.pathname !== '/console') return;
   document.documentElement.dataset.songboxReceiver = '1';
+  let quickUntil=0;
+  const home=document.getElementById('home-connect');
+  home?.addEventListener('click',event=>{
+    if (event.isTrusted && !event.defaultPrevented && !home.hidden && !home.disabled && home.dataset.listening!=='yes')
+      quickUntil=Date.now()+10000;
+  },true);
+  document.getElementById('connect-all')?.addEventListener('click',event=>{
+    if (event.isTrusted && !event.defaultPrevented && !document.getElementById('connect-pane').hidden)
+      quickUntil=Date.now()+10000;
+  });
   window.addEventListener('message', async (event) => {
     if (event.source !== window || event.origin !== location.origin || event.data?.type !== 'songbox:pair') return;
     const { token, roomId, nonce } = event.data;
     if (typeof nonce !== 'string' || !nonce || nonce.length > 128) return;
-    let ok = false;
+    let ok = false, opened;
+    const quick=event.data.quick===true && Date.now()<quickUntil;
+    quickUntil=0;
     try {
       const result = await chrome.runtime.sendMessage({ type: 'pair', token, roomId });
       ok = result?.ok === true;
+      if (ok && quick) {
+        opened=false;
+        opened=!!(await chrome.runtime.sendMessage({type:'room-open',roomId}))?.ok;
+      }
     } catch { /* The extension may have been reloaded while this tab was open. */ }
-    window.postMessage({ type: 'songbox:paired', nonce, ok }, location.origin);
+    window.postMessage({ type: 'songbox:paired', nonce, ok, opened }, location.origin);
   });
 
   // Keep this check available on existing portable consoles. Only a fixed

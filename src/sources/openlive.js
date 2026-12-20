@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { officialMessage, parseJson, positiveInt64 } from './messages.js';
-import { platformError, postOpenLive, SourceError } from './openlive-http.js';
+import { authOrigin, platformError, postManaged, postOpenLive, SourceError } from './openlive-http.js';
 import { approvedSocket, outbound, readPackets } from './openlive-protocol.js';
 
 const defaults = {
@@ -29,19 +29,25 @@ export class OpenLiveSource {
   #roomId;
   #credentials;
   #onEvent;
+  #onOfficial;
   #onStatus;
   #runtime;
   #run;
+  #ticket;
 
   constructor(options, runtime = {}) {
     this.#roomId = positiveInt64(options.roomId, '房间号');
-    this.#credentials = {
+    const code = required(options.identityCode, '主播身份码');
+    const origin = authOrigin(options.authOrigin);
+    if (options.authOrigin && !origin) throw new Error('授权服务地址无效');
+    this.#credentials = origin ? {origin,code} : {
       app: JSON.rawJSON(positiveInt64(options.appId, '项目 ID')),
       accessKeyId: required(options.accessKeyId, 'Access Key ID'),
       accessKeySecret: required(options.accessKeySecret, '签名密钥'),
-      code: required(options.identityCode, '主播身份码'),
+      code,
     };
     this.#onEvent = options.onEvent;
+    this.#onOfficial = options.onOfficial;
     this.#onStatus = options.onStatus ?? (() => {});
     if (typeof this.#onEvent !== 'function') throw new Error('需要弹幕接收函数');
     this.#runtime = { ...defaults, ...runtime };
@@ -73,7 +79,18 @@ export class OpenLiveSource {
     this.#onStatus({ ...run.state });
   }
 
-  #post(operation, data, signal) {
+  async #post(operation, data, signal) {
+    const {origin,code} = this.#credentials;
+    if (origin) {
+      const start = operation === 'start';
+      const body = start ? {roomId:this.#roomId, identityCode:code} : {ticket:this.#ticket};
+      const reply = await postManaged(operation, body, origin, this.#runtime, signal);
+      if (start) {
+        if (!/^[\w-]{43}$/.test(reply?.ticket)) throw new SourceError('授权服务未返回有效票据');
+        this.#ticket = reply.ticket;
+      }
+      return reply;
+    }
     return postOpenLive(operation, data, this.#credentials, this.#runtime, signal);
   }
 
@@ -100,7 +117,8 @@ export class OpenLiveSource {
           throw new SourceError('开启回复缺少有效的场次标识');
         }
         if (!signal.aborted) {
-          const officialRoom = String(data?.anchor_info?.room_id ?? '');
+          const room = data?.anchor_info?.room_id;
+          const officialRoom = typeof room === 'string' || Number.isSafeInteger(room) ? String(room) : '';
           if (officialRoom !== this.#roomId) {
             const detail = /^[1-9]\d{0,18}$/.test(officialRoom)
               ? '此身份码对应的官方长房号是 ' + officialRoom + '。请核对房间，确认属于自己后将该长号填入「直播间网址或房间号」并保存。'
@@ -114,7 +132,8 @@ export class OpenLiveSource {
           }
           this.#publish(run, { projectStartedAt: Date.now(), detail: '官方项目已开启，等待长连接鉴权' });
           run.ready.resolve();
-          await this.#session(run, { gameId, auth, links, stale: false, projectIssue: null });
+          await this.#session(run, { gameId, auth, links, anchorId: data.anchor_info.open_id,
+            stale: false, projectIssue: null });
         }
       } catch (error) {
         issue = safeError(error, '官方项目连接中断');
@@ -273,6 +292,7 @@ export class OpenLiveSource {
           session.phase = 'connected';
           session.detail = '长连接鉴权成功，正在接收弹幕';
           this.#report(run, session, { authenticatedAt: Date.now() });
+          this.#official({ type: 'verified', anchorId: session.anchorId });
           watchAck();
           heartbeat = setInterval(ping, this.#runtime.wsHeartbeatMs);
           ping();
@@ -299,6 +319,11 @@ export class OpenLiveSource {
     });
   }
 
+  #official(message) {
+    try { this.#onOfficial?.({ roomId: this.#roomId, ...message }); }
+    catch { throw new SourceError('官方事件未能提交，已暂停接单。请检查存储并核对本场记录', { terminal: true }); }
+  }
+
   #message(run, session, bytes) {
     let payload, event;
     try {
@@ -308,12 +333,33 @@ export class OpenLiveSource {
       this.#report(run, session, { invalidEvents: run.state.invalidEvents + 1, lastIssue: '弹幕缺少有效字段或不是 UTF-8 JSON' });
       return;
     }
-    if ((payload?.cmd === 'LIVE_OPEN_PLATFORM_LIVE_END' && String(payload.data?.room_id) === this.#roomId)
+    const data = payload?.data;
+    const sameRoom = (typeof data?.room_id === 'string' || Number.isSafeInteger(data?.room_id)) &&
+      String(data.room_id) === this.#roomId;
+    if (sameRoom) {
+      if (payload.cmd === 'LIVE_OPEN_PLATFORM_SEND_GIFT') this.#official({ type: 'gift', data });
+      if ((payload.cmd === 'LIVE_OPEN_PLATFORM_LIVE_START' || payload.cmd === 'LIVE_OPEN_PLATFORM_LIVE_END') &&
+          data.open_id && session.anchorId && data.open_id !== session.anchorId) return;
+      if (payload.cmd === 'LIVE_OPEN_PLATFORM_LIVE_START') {
+        if (Number.isSafeInteger(data.timestamp) && data.timestamp * 1000 <= Date.now() + 30_000)
+          session.liveStartedAt = Math.max(session.liveStartedAt || 0, data.timestamp);
+        this.#official({ type: 'start', data });
+      }
+      if (payload.cmd === 'LIVE_OPEN_PLATFORM_LIVE_END') {
+        if (Number.isSafeInteger(data.timestamp) && data.timestamp < session.liveStartedAt) return;
+        this.#official({ type: 'end', data });
+      }
+    }
+    if ((payload?.cmd === 'LIVE_OPEN_PLATFORM_LIVE_END' && sameRoom)
         || (payload?.cmd === 'LIVE_OPEN_PLATFORM_INTERACTION_END' && payload.data?.game_id === session.gameId)) {
       throw new SourceError('平台已通知下播或结束推送，官方输入已停止', { terminal: true, ended: true });
     }
     if (!event) return;
-    try { this.#onEvent(event); }
+    // The legacy DM reader normalizes identifiers. Restricted requests need
+    // the exact string identity returned by the platform, without coercion.
+    const exact = sameRoom && data.open_id === event.userId && data.msg_id === event.id &&
+      Number.isSafeInteger(data.timestamp);
+    try { this.#onEvent(event, undefined, exact); }
     catch { throw new SourceError('弹幕处理未能提交，已暂停接单。请检查存储并核对中断期间的请求', { terminal: true }); }
     this.#report(run, session, { lastEventAt: Date.now() });
   }

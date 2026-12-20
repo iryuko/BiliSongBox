@@ -39,15 +39,38 @@ export function signedHeaders(body, keyId, secret, timestamp = Math.floor(Date.n
     'content-type': 'application/json', accept: 'application/json' };
 }
 
-export async function postOpenLive(operation, values, credentials, runtime, parentSignal) {
-  const timeout = AbortSignal.timeout(runtime.httpTimeoutMs);
-  const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
+export function authOrigin(value) {
+  if (!value) return '';
+  try {
+    const url = new URL(value);
+    if (value !== url.origin && value !== url.origin + '/') return '';
+    if (url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1')) return url.origin;
+  } catch {}
+  return '';
+}
+export function postOpenLive(operation, values, credentials, runtime, parentSignal) {
   const body = JSON.stringify(values);
   const headers = signedHeaders(body, credentials.accessKeyId, credentials.accessKeySecret);
+  return request(API + operation, body, headers, runtime, parentSignal, false);
+}
+
+export function postManaged(operation, values, origin, runtime, parentSignal) {
+  return request(origin + '/v1/' + operation, JSON.stringify(values), {'content-type':'application/json'},
+    runtime, parentSignal, true);
+}
+
+async function request(url, body, headers, runtime, parentSignal, managed) {
+  const timeout = AbortSignal.timeout(runtime.httpTimeoutMs);
+  const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
   try {
-    const response = await runtime.fetch(API + operation, { method: 'POST', headers, body, signal, redirect: 'error' });
-    if (!response.ok) {
+    const response = await runtime.fetch(url, { method: 'POST', headers, body, signal, redirect: 'error' });
+    if (!response.ok && !(managed && response.status === 409)) {
       await response.body?.cancel();
+      if (managed) {
+        if (response.status === 410) throw platformError(7003);
+        if (response.status === 429) throw new SourceError('请求过于频繁，请稍后重新连接', {terminal:true});
+        throw new SourceError('授权服务暂不可用，请稍后重试', {terminal:response.status < 500});
+      }
       throw new SourceError('平台 HTTP ' + response.status);
     }
     const chunks = [];
@@ -58,11 +81,18 @@ export async function postOpenLive(operation, values, credentials, runtime, pare
       chunks.push(chunk);
     }
     const result = parseJson(Buffer.concat(chunks).toString('utf8'));
+    if (managed && response.status === 409) {
+      const room = /^[1-9]\d{0,18}$/.test(result?.roomId) ? '对应的长房号为 ' + result.roomId : '与当前房间不匹配';
+      throw new SourceError('该身份码' + room + '，请核对长房号后重新连接。',{terminal:true});
+    }
     if (!Number.isSafeInteger(result?.code)) throw new SourceError('平台回复缺少业务码');
+    if (managed && [4001,4002,4003,4007].includes(result.code))
+      throw new SourceError('授权服务的项目配置异常，请联系应用维护者',{code:result.code,terminal:true});
     if (result.code !== 0) throw platformError(result.code);
     return result.data;
   } catch (error) {
     if (error instanceof SourceError) throw error;
+    if (managed) throw new SourceError('未能连接授权服务，请检查网络后重试');
     throw new SourceError(timeout.aborted ? '平台 HTTP 请求超时' : '未取得有效的平台 HTTP 回复');
   }
 }

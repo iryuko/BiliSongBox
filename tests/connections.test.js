@@ -184,3 +184,49 @@ test('HTTP 调整队列同步到展示页，重试同一次上移动作不会多
   assert.deepEqual((await (await req('state')).json()).queue.map(r=>r.seq),order);
   assert.deepEqual((await (await req('display')).json()).queue.map(r=>r.seq),order);
 });
+
+
+test('授权地址必须预设，主播只授权当前房间，重启可续用，切换地址后不能带走旧身份码', async t=>{
+  const env={BILISONGBOX_AUTH_ORIGIN:'https://auth.example.org', BILI_IDENTITY_CODE:'private-existing-code'};
+  const {req,captures,restart}=await fixture(t,{env});
+  const read=async()=> (await (await req('state')).json()).connections.openlive;
+  const grant={roomId:'1177',authOrigin:env.BILISONGBOX_AUTH_ORIGIN,identityCode:'new-host-code'};
+  await req('settings',{roomId:'1177'});
+  assert.equal((await read()).authOrigin,'https://auth.example.org');
+  assert.equal((await read()).hasIdentityCode,false);
+  assert.equal((await req('connections/bilibili',{...grant,authOrigin:'https://other.example.org'})).status,400);
+  assert.equal((await req('connections/bilibili',{...grant,identityCode:''})).status,400);
+  assert.equal(captures.length,0);
+  const response=await req('connections/bilibili',grant);
+  assert.equal(response.status,200);
+  assert.doesNotMatch(await response.text(),/new-host-code|private-existing-code/);
+  assert.equal(captures[0].opts.authOrigin,'https://auth.example.org');
+  assert.equal(captures[0].opts.identityCode,'new-host-code');
+  assert.equal(captures[0].opts.accessKeySecret,undefined);
+  await restart();
+  assert.equal(captures.length,2);
+  assert.equal((await read()).hasIdentityCode,true);
+  await req('settings',{roomId:'1178'});
+  assert.equal((await read()).hasIdentityCode,false);
+  assert.equal(captures.length,2);
+  env.BILISONGBOX_AUTH_ORIGIN='https://new.example.org';
+  await restart();
+  await req('settings',{roomId:'1177'});
+  assert.equal((await read()).hasIdentityCode,false);
+  assert.equal(captures.length,2);
+  await req('connections/bilibili',{...grant,authOrigin:env.BILISONGBOX_AUTH_ORIGIN});
+  assert.equal(captures.length,3);
+  await req('connections/bilibili',{clearCredentials:true});
+  await restart();
+  assert.equal(captures.length,3);
+  assert.equal((await read()).hasIdentityCode,false);
+});
+
+test('不允许把身份码发到非加密的远程授权地址，普通连接仍能保存',async t=>{
+  const {req,captures}=await fixture(t,{env:{BILISONGBOX_AUTH_ORIGIN:'http://auth.example.org'}});
+  assert.equal((await req('settings',{roomId:'123'})).status,200);
+  const state=await (await req('state')).json();
+  assert.equal(state.connections.openlive.authOrigin,'');
+  assert.equal((await req('connections/bilibili',{identityCode:'dont-send',authOrigin:'http://auth.example.org'})).status,400);
+  assert.equal(captures.length,0);
+});

@@ -100,10 +100,17 @@ test('外部重定向受限，未匹配和缺少音源都不弹选曲或挡住�
 test('查歌会检查音频，不弹播放器，不泄漏媒体地址',async t=>{
   const {q,post,calls}=await fixture(t);
   const result=await post('connections/netease/test',{query:'vice'});
+  assert.equal(result.catalog.playable,true);
   assert.match(result.catalog.detail,/Proof Nation.*音频可访问/);
   assert.equal(JSON.stringify(result).includes('private=avoid'),false);
   assert.equal(calls.length,2);
   assert.equal(q.providers.get('local').job,undefined);
+});
+test('查到歌曲但音频地址不可用时不能标成可播',async t=>{
+  const {post}=await fixture(t,'https://outside.invalid/song.mp3');
+  const result=await post('connections/netease/test',{query:'vice'});
+  assert.equal(result.catalog.playable,false);
+  assert.ok(result.catalog.best);
 });
 test('切歌发生在取流期间，迟到的音频不能继续下发',async t=>{
   const {q,post,ask}=await fixture(t);

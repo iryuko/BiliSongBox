@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { problem } from './core/queue.js';
 import { positiveInt64 } from './sources/messages.js';
+import { roomGrant } from './connections.js';
 
 const modes = ['logtail', 'openlive'];
 const credentialFields = {
@@ -30,7 +31,11 @@ function binding(mode, settings, env) {
     if (!file) missing.push('logPath');
     else if (!path.isAbsolute(file)) issue = '请选择日志文件的完整路径';
   } else {
-    for (const [key, field] of Object.entries(credentialFields)) {
+    const managed = roomGrant(env, config.roomId);
+    if (managed) {
+      Object.assign(config,managed);
+      if (!managed.identityCode) missing.push('BILI_IDENTITY_CODE');
+    } else for (const [key, field] of Object.entries(credentialFields)) {
       config[field] = String(env[key] ?? '').trim();
       if (!config[field]) missing.push(key);
     }
@@ -87,11 +92,13 @@ export class SourceManager {
     if (unchanged && !force) return old.ready;
     // Setting the new slot fences the previous reader before waiting for any network or file I/O.
     this.#slots[mode] = slot;
+    if (mode === 'openlive') this.engine.gifts?.disconnect();
     clearTimeout(old?.timer);
     const current = () => this.#slots[mode] === slot;
     const failed = () => {
       if (!current()) return;
       slot.state.status = 'error';
+      if (mode === 'openlive') this.engine.gifts?.disconnect();
       slot.state.detail = mode === 'openlive' ? '官方输入启动失败，请检查项目凭据后重连' : '日志输入启动失败，请检查文件路径后重连';
       this.onChange();
     };
@@ -109,9 +116,11 @@ export class SourceManager {
         onStatus: changes => {
           if (!current()) return;
           Object.assign(slot.state, changes);
+          if (mode === 'openlive' && !this.#officialConnected(slot.config.roomId))
+            this.engine.gifts?.disconnect();
           this.onChange();
         },
-        onEvent: (event, cursor) => {
+        onEvent: (event, cursor, exactIdentity = true) => {
           if (!current() || ['stopped', 'error'].includes(slot.state.status)) return;
           if (String(event.roomId) !== slot.config.roomId) { checkpoints?.saveCheckpoint(cursor); return; }
           if (mode === 'openlive' && !this.#officialConnected(slot.config.roomId)) return;
@@ -125,10 +134,14 @@ export class SourceManager {
             checkpoints?.saveCheckpoint(cursor);
             slot.state.mirroredEvents++;
           } else {
-            this.engine.accept(event, cursor);
+            this.engine.accept(event, cursor, { official: mode === 'openlive' && exactIdentity === true });
           }
           slot.state.lastEventAt = now;
         },
+      };
+      if (mode === 'openlive') options.onOfficial = message => {
+        if (!current() || message.roomId !== slot.config.roomId || !this.#officialConnected(slot.config.roomId)) return;
+        this.engine.receiveOfficial?.(message);
       };
       slot.adapter = await this.makeAdapter(mode, options);
       if (!current()) return;
@@ -221,6 +234,7 @@ export class SourceManager {
     if (this.#closing) return this.#closing;
     const slots = this.#slots;
     this.#slots = {};
+    this.engine.gifts?.disconnect();
     this.#closing = Promise.all(modes.map(async mode => {
       const slot = slots[mode];
       clearTimeout(slot?.timer);

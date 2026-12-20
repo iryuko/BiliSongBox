@@ -2,7 +2,10 @@ import { createApi, idempotentPost } from './api.js';
 import { createMixer } from './mixer.js';
 import { LocalOutput } from './player.js';
 import { createFox } from './fox.js';
+import { createCover } from './artwork.js';
+import { mountStudio } from './studio.js';
 import { Catalog } from './catalog.js';
+import { createGuide } from './guide.js';
 import { ConnectionPanel } from './connections.js';
 import {
   allowedDesktopReports, byline, element, officialHref, playbackLabel, providerLabel,
@@ -14,6 +17,7 @@ const all = (selector) => [...document.querySelectorAll(selector)];
 const api = createApi();
 const submit = idempotentPost(api);
 const audio = id('local-audio');
+const updateCover = createCover(id('playing-cover'));
 const renderFox = createFox(document.querySelector('.radio-fox'));
 const signatures = new Map();
 let state = null;
@@ -26,6 +30,9 @@ const output = new LocalOutput(audio, api, { onChange: renderAudio });
 const mixer = createMixer(audio,output,api,notify);
 const catalog = new Catalog(api, { fillQuery, run: action });
 const connections = new ConnectionPanel(api, action, () => state);
+const guide = createGuide({connections,output,action,stateOf:()=>state});
+const renderStudio = mountStudio(api,action,refresh);
+const desktopApp = document.documentElement.dataset.songboxDesktop === '1';
 
 function changed(key, value) {
   const next = JSON.stringify(value);
@@ -91,11 +98,22 @@ document.addEventListener('keydown', event => {
 window.matchMedia('(max-width: 760px)').addEventListener('change', () => dismissMenu());
 
 function renderRoute() {
-  const settings = ['#settings','#bilibili','#music'].includes(location.hash);
+  const setup = location.hash === '#connect';
+  guide.route(setup);
+  const gifts = location.hash === '#gifts';
+  const settings = setup || gifts || ['#settings','#bilibili','#music'].includes(location.hash);
+  id('gift-pane').hidden = !gifts;
+  id('home-connect').hidden = settings;
+  id('gift-shortcut').hidden = settings;
+  // Use one room and credential form so edits survive navigation between the two pages.
+  const target = id(gifts ? 'gift-connections' : 'room-connections');
+  if (!target.contains(id('direct-controls'))) target.append(id('direct-controls'));
+  id('room-title').textContent = gifts ? 'B 站礼物连接' : '我的直播间';
+  if (gifts) id('official-details').open = true;
   const music = location.hash === '#music';
-  id('bilibili-pane').hidden = music;
+  id('bilibili-pane').hidden = setup || music || gifts;
   id('music-pane').hidden = !music;
-  for (const [key,selected] of [['bilibili',settings && !music],['music',music]]) {
+  for (const [key,selected] of [['connect',setup],['bilibili',settings && !setup && !music && !gifts],['music',music],['gifts',gifts]]) {
     if(selected) id('tab-'+key).setAttribute('aria-current','page');
     else id('tab-'+key).removeAttribute('aria-current');
   }
@@ -103,14 +121,15 @@ function renderRoute() {
   id('console-page').hidden = settings;
   id('settings-heading').hidden = !settings;
   id('console-heading').hidden = settings;
-  const title = music ? '音乐平台' : 'B 站直播间';
+  const title = setup ? '连接向导' : gifts ? '点歌权限' : music ? '音乐平台' : 'B 站直播间';
   id('settings-heading').textContent = title;
   if (settings) {
     id('nav-console').removeAttribute('aria-current');
-    id('connection-menu').open = true;
+    if (!gifts) id('connection-menu').open = true;
   } else id('nav-console').setAttribute('aria-current','page');
   dismissMenu();
   document.title = (settings ? title : '点歌台') + ' · BiliSongBox';
+  if (state) renderState();
   window.scrollTo(0,0);
 }
 window.addEventListener('hashchange', renderRoute);
@@ -127,6 +146,8 @@ function renderService(error) {
   const warning = id('network-warning');
   warning.hidden = online;
   if (!online) {
+    id('connect-all').disabled=true;
+    id('home-connect').disabled=true;
     id('desktop-netease').hidden = true;
     id('desktop-netease').removeAttribute('href');
     const reason = error.status === 403 ? '本机会话已更新。' : '暂时无法连接本机点歌服务。';
@@ -144,6 +165,10 @@ async function refresh() {
       refreshAgain = false;
       try {
         const data = await api('/state');
+        if (!state && desktopApp && !location.hash && !data.settings.roomId && !data.queue.length && !data.recent.length) {
+          history.replaceState(null,'','#connect');
+          renderRoute();
+        }
         state = data;
         renderService(null);
         renderState();
@@ -157,19 +182,38 @@ async function refresh() {
   try { await refreshing; } finally { refreshing = null; }
 }
 
+function appendSongLinks(node,row) {
+  if (row.status!=='failed' || !row.track) return;
+  for (const [key,raw] of [[row.provider,row.track.url],['qqmusic',row.track.qqUrl]]) {
+    const url=officialHref(key,raw);
+    if (!url) continue;
+    const link=element('a','text-link',platform(key)+'详情 ↗');
+    link.href=url;
+    link.target='_blank';
+    link.rel='noopener noreferrer';
+    node.append('　',link);
+  }
+}
+
 function renderState() {
   const now = state.playing;
   const next = waitingRows(state)[0];
   id('playing-label').textContent = playbackLabel(now, state.desktopTarget);
   id('playing-title').textContent = now?.title || now?.query || '等待播放';
-  id('playing-artist').textContent = now ? byline(now.artist, platform(now.provider), now.requestedBy && now.requestedBy + ' 点歌', '#' + now.seq)
+  id('playing-artist').textContent = now ? byline(now.artist, platform(now.track?.audioProvider || now.provider), now.requestedBy && now.requestedBy + ' 点歌', '#' + now.seq)
     : next ? '下一首　' + byline(next.title || next.query, next.artist) : '点一首歌，或等待观众发来点歌弹幕';
   const received = reactToRequests(state);
   const last = state.recent?.[0];
   const notice = id('last-failure');
   notice.hidden = !state.music.builtin || last?.status !== 'failed';
-  const message = notice.hidden ? '' : '已跳过「'+byline(last.title || last.query, last.artist)+'」。'+last.reason;
-  if (notice.textContent !== message) notice.textContent = message;
+  if (changed('last-failure',notice.hidden ? null : last)) {
+    notice.replaceChildren();
+    if (!notice.hidden) {
+      const name=byline(last.title || last.query,last.artist);
+      notice.textContent=(last.track?'已找到「'+name+'」，播放失败，已跳过。':'已跳过「'+name+'」。')+last.reason;
+      appendSongLinks(notice,last);
+    }
+  }
   id('pause-reason').hidden = !state.paused;
   id('pause-reason').textContent = state.paused ? state.pauseReason || '派歌已暂停。' : '';
   id('dispatch-toggle').querySelector('use').setAttribute('href', state.paused ? '/assets/icons.svg#play' : '/assets/icons.svg#pause');
@@ -179,6 +223,9 @@ function renderState() {
   id('dispatch-status').className = 'tag dot ' + (state.paused ? 'caution' : 'good');
   renderProviders();
   connections.render(state);
+  renderStudio(state);
+  syncOpacity(state.overlayOpacity);
+  guide.render(state,online);
   renderQueue();
   renderDesktop();
   renderAudio({ received });
@@ -201,15 +248,18 @@ function clockTime(seconds) {
 }
 
 function renderAudio({ received } = {}) {
+  updateCover(online ? state?.playing : null);
   const button = id('enable-audio');
   const builtin=!!state?.music.builtin;
   const other=builtin && !output.enabled && !output.activating && !!providers().find(p=>p.id==='local')?.available;
   mixer.update({builtin,online,other,busy:!!state?.queue.length || state?.paused || !!id('sound-check').dataset.busy});
+  guide.renderAudio(other);
   const showLocal = builtin || !state || output.enabled || state.music.localTracks.length > 0 || state.queue.some(row=>row.provider==='local');
   button.hidden = !showLocal || (builtin && output.enabled);
   disable(button, !online || other || output.enabled || output.activating);
   id('audio-caption').textContent = output.enabled ? '本机播放已启用' : output.activating ? '正在启用…' : builtin ? '启用播放' : '启用本机播放';
-  id('audio-note').textContent = output.status || (builtin ? '点击一次启用播放，保持此标签页打开即可自动连播' : '启用后，本地歌曲将在此标签页播放');
+  id('audio-note').textContent = output.status || (desktopApp ? '点击一次启用播放，收起窗口后可继续连播' :
+    builtin ? '点击一次启用播放，保持此标签页打开即可自动连播' : '启用后，本地歌曲将在此标签页播放');
   const current = output.active;
   const now = state?.playing;
   const target = state?.desktopTarget;
@@ -227,9 +277,9 @@ function renderAudio({ received } = {}) {
   toggle.textContent=audio.paused?'继续播放':'暂停播放';
   if (builtin && now && !target) {
     id('playing-label').textContent=toggle.hidden?'正在加载音频':audio.paused?'已暂停':'正在播放';
-    if (!toggle.hidden) id('audio-note').textContent=(current.source || '内置播放器')+' · 本标签页输出';
+    if (!toggle.hidden) id('audio-note').textContent=(current.source || '内置播放器')+(desktopApp?' · 应用内输出':' · 本标签页输出');
   }
-  if (mixer.active()) id('audio-note').textContent='直播专用音频 · 请保持点歌台标签页打开';
+  if (mixer.active()) id('audio-note').textContent=desktopApp?'直播专用音频 · 可收起窗口':'直播专用音频 · 请保持点歌台标签页打开';
   if (other) {
     id('audio-note').textContent='声音由其他标签页输出，请在启用播放的点歌台调节音量。';
     if (now) id('playing-label').textContent=now.status==='playing'?'其他标签页正在播放':now.reason || '正在点播';
@@ -318,8 +368,20 @@ function renderDesktop() {
   for (const button of all('[data-desktop-state]')) disable(button, !online || !allowed.includes(button.dataset.desktopState));
 }
 
-function fillQuery(query) {
-  id('query').value = query;
+let selection;
+const queryHint = id('query-hint').textContent;
+function clearSelection() {
+  selection = null;
+  id('query-hint').textContent = queryHint;
+}
+id('query').addEventListener('input',clearSelection);
+function fillQuery(query, track, description) {
+  clearSelection();
+  id('query').value = query.slice(0,id('query').maxLength).trim();
+  if (track) {
+    selection = {provider:track.provider || 'local', trackId:track.id};
+    id('query-hint').textContent = '已选' + description + '。修改输入后重新搜索。';
+  }
   catalog.updateSearch();
   id('query').focus();
 }
@@ -348,8 +410,15 @@ function queueItem(row,index,rows) {
   item.setAttribute('aria-label', '排号 ' + row.seq);
   const info = element('div','row-info');
   info.append(element('strong','row-title',row.title || row.query || '曲名待查'));
-  info.append(element('p','row-meta',byline(row.artist, row.track?.version, platform(row.provider), row.requestedBy && row.requestedBy + ' 点歌', queueView === 'queue' && '#'+row.seq)));
+  info.append(element('p','row-meta',byline(row.artist, row.track?.version, platform(row.track?.audioProvider || row.provider), row.requestedBy && row.requestedBy + (row.searchPlan?.random ? ' 随机点歌' : ' 点歌'), queueView === 'queue' && '#'+row.seq)));
+  if (row.track?.roamSource) info.append(element('p','row-meta','漫游 · '+row.track.roamSource));
+  if (row.track?.corrected) info.append(element('p','row-meta','自动匹配 · 原点歌「'+row.query+'」'));
   if (row.reason) info.append(element('p','row-reason',row.reason));
+  if (row.status==='failed' && row.track?.url) {
+    const links=element('p','row-meta');
+    appendSongLinks(links,row);
+    if (links.childElementCount) info.append(links);
+  }
   const actions = element('div','row-actions');
   const tone = row.status === 'choice' ? 'caution' : row.status === 'failed' ? 'danger' : ['done','ready','playing'].includes(row.status) ? 'good' : '';
   const estimated = row.status === 'done' && row.reason?.includes('估算');
@@ -428,6 +497,14 @@ function renderQueue() {
   id('recent-count').textContent = recent.length;
   id('tab-queue').setAttribute('aria-pressed', String(isQueue));
   id('tab-recent').setAttribute('aria-pressed', String(!isQueue));
+  const notice = id('history-cleanup');
+  const sweep = state.historyCleanup;
+  notice.hidden = isQueue || !sweep;
+  if (!notice.hidden) {
+    const message = sweep.retry ? '自动清理未完成，下次播完或启动时重试。'
+      : `本轮已播完 ${sweep.count} / ${sweep.interval} 首。自动清理后保留最近 ${sweep.keep} 条记录。`;
+    if (notice.textContent !== message) notice.textContent = message;
+  }
   const rows = isQueue ? pending : recent;
   if (!changed('queue', [queueView, rows])) return;
   const content = id('queue-content');
@@ -446,10 +523,12 @@ id('request-form').addEventListener('submit',(event) => {
   event.preventDefault();
   const query = id('query').value.trim();
   if (!query) { notify('请输入歌名。',true); id('query').focus(); return; }
-  const body = { query, literal:true };
+  const chosen = selection;
+  const body = { query, literal:true, ...chosen };
   action(event.submitter, async () => {
     const result = await submit('/queue', body);
-    if (id('query').value.trim() === query) {
+    if (id('query').value.trim() === query && chosen === selection) {
+      clearSelection();
       id('query').value = '';
       catalog.updateSearch();
     }
@@ -457,6 +536,11 @@ id('request-form').addEventListener('submit',(event) => {
     return result;
   }, (result) => '已加入队列' + (result.seq ? ' · #' + result.seq : ''));
 });
+id('random-add').onclick = event => action(event.currentTarget,async()=>{
+  const result = await submit('/queue',{query:'随机',literal:true});
+  queueView = 'queue';
+  return result;
+}, result=>'随机点歌已排队 · #'+result.seq);
 id('sound-check').addEventListener('click',e=>action(e.currentTarget,async()=>{
   await output.enable();
   await submit('/queue',{query:'星轨 SongBox',provider:'local',literal:true});
@@ -498,18 +582,80 @@ setInterval(() => output.poll(), 700);
 setInterval(refresh, 1500);
 refresh();
 
-const sizes = ['width','rows','speed'].map(key=>id('overlay-'+key));
+const sizes = ['width','rows','speed','opacity'].map(key=>id('overlay-'+key));
+const opacity = id('overlay-opacity');
+let editingOpacity = false, savingOpacity = false, pendingOpacity;
+let sliderPreview = false;
+function opacityStatus(text,error=false) {
+  const status = id('opacity-status');
+  status.classList.toggle('error',error);
+  if (status.textContent!==text) status.textContent=text;
+}
+function syncOpacity(value) {
+  if (editingOpacity || savingOpacity) return;
+  if (value==null) {
+    opacityStatus('点击保存，同步所有歌单。');
+    return;
+  }
+  if (opacity.value!==String(value)) {
+    opacity.value=String(value);
+    overlayLink(true);
+  }
+  opacityStatus('已保存 '+value+'% · '+(value===0?'背景已透明':'无需更换地址'));
+}
+async function saveOpacity() {
+  sliderPreview=false;
+  pendingOpacity=Number(opacity.value);
+  if (savingOpacity) return;
+  savingOpacity=true;
+  id('save-opacity').disabled=true;
+  // Serialize releases so a delayed write cannot undo a newer slider value.
+  try {
+    while (pendingOpacity!==undefined) {
+      const value=pendingOpacity;
+      pendingOpacity=undefined;
+      opacityStatus('正在保存…');
+      try {
+        const result=await api('/overlay/opacity',{opacity:value});
+        if (result.overlayOpacity!==value) throw new Error('请重试');
+        if (Number(opacity.value)===value) editingOpacity=false;
+      } catch {
+        editingOpacity=true;
+        opacityStatus('未保存，请检查本机连接后重试。',true);
+      }
+    }
+  } finally {
+    savingOpacity=false;
+    id('save-opacity').disabled=false;
+  }
+  if (!editingOpacity) {
+    syncOpacity(Number(opacity.value));
+    await refresh();
+  }
+}
+id('save-opacity').onclick=saveOpacity;
+// Returning to the starting value can suppress the range's change event.
+// Wait for that event before deciding whether the release needs a save.
+function finishSlider() {
+  if (sliderPreview) setTimeout(()=>{ if (sliderPreview) void saveOpacity(); },0);
+}
+opacity.addEventListener('pointerup',finishSlider);
+opacity.addEventListener('pointercancel',finishSlider);
+opacity.addEventListener('blur',finishSlider);
 function overlayLink(save) {
+  id('opacity-value').value = opacity.value+'%';
+  id('opacity-sample').style.setProperty('--background-opacity',Number(opacity.value)/100);
   const url = new URL('/overlay',location.origin);
   for (const field of sizes) {
     if (!field.value || !field.validity.valid) return;
+    if (field.id==='overlay-opacity' && field.value==='100') continue;
     url.searchParams.set(field.id.slice(8),field.value);
   }
   id('overlay-url').value = url.href;
   id('overlay-preview').href = url.href;
   document.querySelector('.overlay-link').href = url.href;
   const [width,rows] = sizes.map(field=>Number(field.value));
-  id('overlay-size').textContent = '建议来源尺寸 '+width+' × '+Math.ceil(40+Math.min(21,Math.max(13,width*.036))*(11+rows*3.6))+' 像素。调整后请更新直播软件里的地址。';
+  id('overlay-size').textContent = '建议来源尺寸 '+width+' × '+Math.ceil(100+Math.min(21,Math.max(13,(width-56)*.04))*(12.5+rows*3.6))+' 像素。改宽度、行数或速度后，请更新直播姬里的地址。';
   if (save) try { localStorage.setItem('overlay',url.search); } catch {}
 }
 let saved;
@@ -517,10 +663,18 @@ try { saved = new URLSearchParams(localStorage.getItem('overlay')); } catch {}
 for (const field of sizes) {
   const key = field.id.slice(8);
   if (saved?.has(key)) field.value = saved.get(key);
-  field.addEventListener('input',()=>overlayLink(true));
+  field.addEventListener('input',()=>{
+    if (field===opacity) {
+      editingOpacity=true;
+      sliderPreview=true;
+      opacityStatus('预览中，松开滑块即可保存。');
+    }
+    overlayLink(true);
+  });
   field.addEventListener('change',()=>{
     if (!field.value || !field.validity.valid) field.value = field.defaultValue;
     overlayLink(true);
+    if (field===opacity) void saveOpacity();
   });
 }
 overlayLink(false);

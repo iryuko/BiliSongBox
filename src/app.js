@@ -3,15 +3,20 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import metadata from '../package.json' with { type: 'json' };
 import { QueueEngine, problem } from './core/queue.js';
+import { songQuery } from './core/commands.js';
 import { createBroadcast } from './music/broadcast.js';
 import { LocalPlayer } from './music/local.js';
+import { createArtwork } from './music/artwork.js';
+import { createLibrary } from './music/library.js';
 import { NeteaseBrowser } from './music/netease-browser.js';
+import { randomRule } from './music/random.js';
 import { builtinProviders, sendAudio } from './music/builtin.js';
+import { checkCatalog } from './music/desktop-catalog.js';
 import { SourceManager } from './sources.js';
 import { Connections, inputSettings, omitLiveRoomEnvironment } from './connections.js';
 import { BrowserRoom } from './browser-room.js';
@@ -25,7 +30,7 @@ const summary = (row) =>
     seq: row.seq,
     title: row.title || row.query,
     artist: row.artist,
-    provider: row.provider,
+    provider: row.track?.audioProvider || row.provider,
     requestedBy: row.requestedBy,
     status: row.status,
   };
@@ -55,7 +60,7 @@ export async function createSongBox(options = {}) {
     const builtin = !options.desktopProviders && env.BILISONGBOX_PLAYER !== 'desktop';
     const local = new LocalPlayer({ musicDir: options.musicDir || env.BILISONGBOX_MUSIC_DIR, builtin });
     const neteaseBrowser = builtin && profile==='live' ? new NeteaseBrowser() : null;
-    const config = {dataDir,env,neteaseBrowser,...(options.runFile && {runFile:options.runFile}),
+    const config = {dataDir,env,neteaseBrowser,qqLookup:options.qqLookup,...(options.runFile && {runFile:options.runFile}),
       ...(options.fetchImpl && {fetchImpl:options.fetchImpl})};
     const desktop = options.desktopProviders ?? (profile === 'test' ? [] : builtin ?
       builtinProviders(config,local) : (await import('./music/desktop.js')).createDesktopProviders(config));
@@ -67,7 +72,7 @@ export async function createSongBox(options = {}) {
     });
     if (!engine.settings.roomId && env.BILI_ROOM_ID)
       engine.setSettings({ roomId: String(env.BILI_ROOM_ID) });
-    return makeService({ engine, local, providers, options, guard, profile, env, neteaseBrowser });
+    return makeService({ engine, local, providers, options, guard, profile, env, neteaseBrowser, dataDir });
   } catch (err) {
     if (engine) await engine.close();
     guard.close();
@@ -75,7 +80,7 @@ export async function createSongBox(options = {}) {
   }
 }
 
-function makeService({ engine, local, providers, options, guard, profile, env, neteaseBrowser }) {
+function makeService({ engine, local, providers, options, guard, profile, env, neteaseBrowser, dataDir }) {
   const app = express();
   const server = createServer(app);
   const ws = new WebSocketServer({ noServer: true, maxPayload: 2048 });
@@ -105,12 +110,19 @@ function makeService({ engine, local, providers, options, guard, profile, env, n
       env.BILISONGBOX_NCM_CLI===undefined && !env.BILISONGBOX_BRAVE_SEARCH_KEY)
     env.BILISONGBOX_NETEASE_WEB='1';
   const broadcast = engine.builtin ? createBroadcast(local,engine.store) : null;
+  const artwork = createArtwork({local, current: () => engine.store.head(), fetchImpl:options.fetchImpl});
+  const library = createLibrary({dataDir,local,engine});
   const browserRoom = new BrowserRoom({engine, coverage: (room) => sources.coverage(room), onChange: changed});
+  // A fresh installation still honours opacity in existing scene URLs.
+  // Once saved, the host's value applies to every scene on this profile.
+  let overlayOpacity = engine.store.setting('overlayOpacity',null);
+  const overlayPage = readFileSync(path.join(web,'overlay.html'),'utf8');
   engine.onChange = changed;
   const health = new Map();
   const probing = new Map();
   const connectionTests = new Map();
   const latestConnectionCheck = new Map();
+  let pendingQQ, verifiedQQ=false;
   function clearConnectionCheck(id) {
     latestConnectionCheck.delete(id);
     connectionTests.delete(id);
@@ -157,6 +169,7 @@ function makeService({ engine, local, providers, options, guard, profile, env, n
       nativeDispatch: !!info.nativeDispatch,
       nativeObservation: !!info.nativeObservation,
       catalogCount: info.catalogCount,
+      ...(p.id==='qqmusic' && {keyVerified:verifiedQQ}),
       catalogSource: info.catalogSource, cliDetected: info.cliDetected, clientDetected: info.clientDetected,
       profileCredentialsConfigured: info.profileCredentialsConfigured, credentialAppId: info.credentialAppId,
       credentialsPending: info.credentialsPending,
@@ -174,6 +187,8 @@ function makeService({ engine, local, providers, options, guard, profile, env, n
       version:metadata.version,
       revision,
       settings: publicSettings(),
+      gifts: engine.gifts.view(),
+      random: engine.randomSettings(),
       source: sources.view(),
       browser: browserRoom.view(),
       extensionDirectory: path.join(root,'browser-extension'),
@@ -182,12 +197,16 @@ function makeService({ engine, local, providers, options, guard, profile, env, n
         builtin:engine.builtin,
         neteaseBrowser:!!neteaseBrowser?.peer,
         defaultProvider: engine.settings.defaultProvider,
+        orderSaved: !!engine.settings.orderSaved,
+        searchOrder: engine.searchOrder(),
         providers: providers.map(providerView),
         localTracks: local.listTracks(),
       },
       queue,
       recent: engine.recent(),
-      playing: current,
+      historyCleanup: engine.store.historyCleanup,
+      overlayOpacity,
+      playing: current ? {...current, coverUrl:artwork.url(current)} : null,
       paused: engine.paused,
       pauseReason: engine.pauseReason,
       desktopTarget: pending
@@ -223,16 +242,39 @@ function makeService({ engine, local, providers, options, guard, profile, env, n
     res.sendFile(path.join(root, 'src', 'console.html'));
   });
   if (broadcast) app.get('/audio', (_req,res)=>res.sendFile(path.join(web,'audio.html')));
-  app.get('/overlay', (req, res) => res.sendFile(path.join(web, 'overlay.html')));
+  app.get('/overlay', (req,res) => {
+    // Set the first frame too, so the background cannot flash on reload.
+    const {opacity} = req.query;
+    const raw = Array.isArray(opacity) ? opacity[0] : opacity;
+    const value = Number(raw?.trim() || 100);
+    const percent = overlayOpacity ?? (Number.isInteger(value) && value>=0 && value<=100 ? value : 100);
+    res.type('html').send(overlayPage.replace('<!--initial-opacity-->',`<style>.overlay-card{--background-opacity:${percent/100}}</style>`));
+  });
   app.use('/assets', express.static(web, { index: false, dotfiles: 'deny' }));
   app.get('/api/v1/health', (req, res) =>
     res.json({ application: 'BiliSongBox', alive: true, version: metadata.version, profile }),
   );
+  app.get('/api/v1/artwork/:key', artwork.serve);
   app.get('/api/v1/display', (req, res) => {
     const rows = engine.rows();
     const now = rows.find((r) => ['starting', 'playing'].includes(r.status));
+    const output = now && (engine.builtin || now.provider === 'local'
+      ? local.snapshotValue : engine.providers.get(now.provider)?.pending?.());
+    const sample = now?.attemptId && output?.attemptId === now.attemptId ? output : null;
+    const rule = engine.gifts.publicView();
     res.json({
-      playing: summary(now) || null,
+      overlayOpacity,
+      ...(rule.mode === 'free' ? {} : {giftRule:{
+        mode:rule.mode, price:rule.price,
+        available:rule.verified && sources.view().channels.openlive.status === 'connected',
+        giftReceived:rule.giftReceived,
+      }}),
+      playing: now ? {
+        ...summary(now), coverUrl:artwork.url(now),
+        positionMs:Math.max(0, sample?.positionMs ?? now.positionMs ?? 0),
+        durationMs:sample?.durationMs || now.track?.durationMs || 0,
+        paused:sample?.state === 'paused', estimated:!!sample?.estimated,
+      } : null,
       queue: rows
         .filter((r) => r !== now)
         .map(summary),
@@ -251,7 +293,8 @@ function makeService({ engine, local, providers, options, guard, profile, env, n
     if (
       req.method !== 'GET' &&
       req.method !== 'HEAD' &&
-      (req.get('X-Songbox-Request') !== '1' || !req.is('application/json'))
+      (req.get('X-Songbox-Request') !== '1' || (!req.is('application/json') &&
+       !(req.method === 'POST' && req.path === '/api/v1/library/import' && req.is('application/octet-stream'))))
     ) {
       return res.status(403).json({ error: '需要控制台 JSON 请求' });
     }
@@ -265,26 +308,80 @@ function makeService({ engine, local, providers, options, guard, profile, env, n
     res.sendFile(file);
   });
   app.get('/api/v1/state', (req, res) => res.json(state()));
+  app.post('/api/v1/overlay/opacity', (req,res) => {
+    const {opacity} = req.body;
+    if (!Number.isInteger(opacity) || opacity<0 || opacity>100)
+      throw problem('歌单背景不透明度应为 0 到 100 的整数',400);
+    if (opacity!==overlayOpacity) {
+      engine.store.setSetting('overlayOpacity',opacity);
+      overlayOpacity=opacity;
+      changed();
+    }
+    res.json({overlayOpacity});
+  });
+  app.post('/api/v1/library/import', async (req,res) => {
+    const result = await library.upload(req);
+    if (!result.duplicate) changed();
+    res.status(result.duplicate ? 200 : 201).json(result);
+  });
+  app.post('/api/v1/library/remove', (req,res) => {
+    library.remove(req.body.id);
+    changed();
+    res.json({ok:true});
+  });
+  app.post('/api/v1/library/refresh', (_req,res) => {
+    library.refresh();
+    changed();
+    res.json({count:local.library.size});
+  });
+  for (const route of ['random','random/preview']) {
+    app.post('/api/v1/'+route, async (req,res) => {
+      const provider=engine.providers.get('netease')?.randomSongs;
+      if (!provider) throw problem('随机点歌需要内置播放器',409);
+      const rule=await randomRule(req.body,options.fetchImpl);
+      const preview=await provider.preview(rule,engine.rows(),engine.randomHistory(rule));
+      if (route==='random') {
+        engine.store.setSetting('randomSongs',rule);
+        changed();
+      }
+      res.json(rule.source==='playlist'?{...preview,playlistId:rule.playlistId}:preview);
+    });
+  }
+  app.get('/api/v1/gifts/accounts', (req,res) => {
+    const {q='', filter='all', page='1'} = req.query;
+    if (typeof q !== 'string' || q.length > 80 || !['all','unlocked','locked'].includes(filter) ||
+        typeof page !== 'string' || !/^[1-9]\d{0,7}$/.test(page)) throw problem('观众查询参数无效',400);
+    res.json(engine.gifts.accountPage({q,filter,page}));
+  });
+  app.post('/api/v1/gifts', (req,res) => {
+    const {giftMode,giftPrice,perUserLimit = engine.settings.perUserLimit} = req.body;
+    engine.setSettings({giftMode,giftPrice,perUserLimit});
+    res.json({gifts:engine.gifts.view()});
+  });
   app.get('/api/v1/music/providers', (req, res) => res.json({ providers: providers.map(providerView) }));
   app.get('/api/v1/music/search', async (req, res) => {
     const query = requireString(req.query.q, '歌名');
     if (req.query.provider) {
       const p = selectProvider(req.query.provider);
       if (!p.searchInBackground && engine.store.head()) throw problem('该客户端只在队首检索');
-      return res.json({tracks:await p.search(query.replace(/\s+-\s+/gu, ' '), {signal:AbortSignal.timeout(8000)})});
+      return res.json({tracks:await p.search(songQuery(query).keyword, {signal:AbortSignal.timeout(8000),originalQuery:query})});
     }
-    let issue;
+    let issue, fallback;
     for (const id of engine.searchOrder()) {
       const p = selectProvider(id);
       try {
         if (!p.searchInBackground && engine.store.head()) throw problem('该客户端只在队首检索');
         if (engine.blocked(id)) throw problem(engine.holds.get(id).reason);
         const tracks = await engine.searchMatches(p, query, engine.lifetime.signal, true);
-        if (tracks.length) return res.json({provider:id, tracks});
+        if (tracks[0]?.needsChoice) {
+          if (!fallback?.tracks[0].needsChoice) fallback={provider:id,tracks};
+        } else if (tracks[0]?.corrected) fallback ??= {provider:id,tracks};
+        else if (tracks.length) return res.json({provider:id, tracks});
       } catch (err) {
         if (!['CATALOG_MISS','TRACK_NOT_FOUND','UNPLAYABLE'].includes(err.code)) issue ??= err;
       }
     }
+    if (fallback) return res.json(fallback);
     if (issue) throw issue;
     res.json({tracks:[]});
   });
@@ -337,6 +434,8 @@ function makeService({ engine, local, providers, options, guard, profile, env, n
     const input = requireString(req.body.query, '歌名');
     const id = requireString(req.body.requestId, '请求编号', 128);
     const provider = req.body.provider ? selectProvider(req.body.provider).id : undefined;
+    const trackId = req.body.trackId === undefined ? undefined : requireString(req.body.trackId,'曲库编号',128);
+    if (trackId && (!provider || req.body.literal !== true)) throw problem('缺少曲库来源或歌名',400);
     const result = engine.accept(
       {
         id,
@@ -346,7 +445,7 @@ function makeService({ engine, local, providers, options, guard, profile, env, n
         username: '主播',
       },
       null,
-      { manual: true, provider, literalQuery: req.body.literal === true ? input : undefined },
+      { manual: true, provider, trackId, literalQuery: req.body.literal === true ? input : undefined },
     );
     if (result.ignored) throw problem(result.reason, 400);
     res.status(result.duplicate ? 200 : 201).json(result);
@@ -390,8 +489,10 @@ function makeService({ engine, local, providers, options, guard, profile, env, n
   }
   app.post('/api/v1/settings', async (req, res) => {
     const next = inputSettings(engine.settings, req.body, selectProvider);
+    if (req.body.defaultProvider !== undefined) next.orderSaved = true;
     const previousRoom = engine.settings.roomId;
     engine.setSettings(next);
+    if (pendingQQ && req.body.defaultProvider !== undefined) pendingQQ.orderChanged = true;
     if (previousRoom !== next.roomId) browserRoom.unpair();
     await sources.configure(next);
     res.json({ settings:publicSettings(), source:sources.view() });
@@ -408,9 +509,47 @@ function makeService({ engine, local, providers, options, guard, profile, env, n
   app.post('/api/v1/connections/:group', async (req,res) => {
     const group = req.params.group === 'bilibili' ? 'openlive' : req.params.group;
     const provider = group === 'openlive' ? null : selectProvider(group);
-    const next = inputSettings(engine.settings, group === 'openlive' ? req.body : {}, selectProvider);
+    let body=req.body;
+    const verify=group==='qqmusic' && body?.verifyKey===true;
+    if (verify) {
+      const saved=!Object.hasOwn(body,'apiKey');
+      const input=saved ? env.BILISONGBOX_QQ_API_KEY : body.apiKey;
+      const key=typeof input==='string' ? input.trim() : '';
+      if (!/^[a-z0-9._~+/=-]{1,2048}$/iu.test(key) || body.clearApiKey)
+        throw problem('请复制腾讯页面第 2 步的 API Key，不要复制安装命令或网址',400);
+      const request=pendingQQ={orderChanged:false};
+      const signal=AbortSignal.timeout(7000);
+      // Verify in isolation. A failed or slow request must never replace
+      // the active key, change the search order or start audio playback.
+      const result=await checkCatalog('qqmusic','晴天',[],{
+        env:{BILISONGBOX_QQ_API_KEY:key},fetchImpl:options.fetchImpl || fetch,
+      },signal).catch(error=>{
+        if (signal.aborted) throw problem('QQ 音乐验证超时，请稍后重试',504);
+        throw error;
+      });
+      if (request!==pendingQQ) throw problem('QQ 音乐连接已更新，请检查最新状态');
+      if (!result.authorized || !result.searchVerified) {
+        if (result.status==='login_required') {
+          if (saved) { verifiedQQ=false; changed(); }
+          throw problem(saved ? '已保存的 Key 未通过腾讯验证，请重新连接 QQ 音乐'
+            : '腾讯未认可这个 Key，请重新复制。未更改原有设置',422);
+        }
+        throw problem(result.detail,result.status==='rate_limited'?429:503);
+      }
+      body={...body};
+      // A more recent choice wins even when the host explicitly selected auto.
+      if (request.orderChanged && body.useAsDefault===true) body.useAsDefault=false;
+      if (!saved) body.apiKey=key;
+      delete body.verifyKey;
+    }
+    const next = inputSettings(engine.settings, group === 'openlive' ? body : {}, selectProvider);
     const previousRoom = engine.settings.roomId;
-    const didChange = connections.save(group,req.body,next);
+    const didChange = connections.save(group,body,next);
+    if (group==='qqmusic') {
+      pendingQQ=undefined;
+      if (didChange || verify) verifiedQQ=verify;
+      if (verify) engine.holds.delete(group);
+    }
     if (previousRoom !== next.roomId) browserRoom.unpair();
     if (group==='netease' && !connections.view().netease.useWeb) neteaseBrowser?.disconnect();
     if (provider) {
@@ -431,6 +570,8 @@ function makeService({ engine, local, providers, options, guard, profile, env, n
     await probeProvider(p,true);
     if (latestConnectionCheck.get(p.id) !== check) throw problem('连接设置或测试曲目已改变，请查看最新测试结果');
     connectionTests.set(p.id,{...result,at:Date.now()});
+    if (p.id==='qqmusic' && result.catalog?.authorized!=null)
+      verifiedQQ=!!(result.catalog.authorized && result.catalog.searchVerified);
     changed();
     res.json(result);
   });

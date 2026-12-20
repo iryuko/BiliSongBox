@@ -1,4 +1,5 @@
-import { matchTracks, normalize } from '../core/commands.js';
+import { songQuery, splitHint, artistNames, matchTracks, normalize, sameName, searchNames, selectionMatches } from '../core/commands.js';
+import { neteaseArtworkKey } from './artwork.js';
 import { findNcmCli, ncmProcessEnv } from './native/netease-cli.js';
 import path from 'node:path';
 import QRCode from 'qrcode';
@@ -90,10 +91,11 @@ export function searchLink(provider, query) {
 
 export function localMatches(query, tracks) {
   const words = normalize(query).split(' ').filter(w => w && w !== '-');
-  return tracks.filter(track => {
+  const hits = tracks.filter(track => {
     const full = normalize([track.title, track.artist, track.album, track.version].filter(Boolean).join(' '));
     return words.length && words.every(word => full.includes(word));
   });
+  return hits.length ? hits : matchTracks(query,tracks);
 }
 
 function classifySearchError(code, message) {
@@ -207,7 +209,7 @@ async function officialSearch(options, query, signal) {
     const state = await runNcm(options, ['login', '--check'], signal);
     if (state?.success !== true) throw classifyNcmError(state?.code, String(state?.message || '未登录'));
   }
-  const records = await ncmSongs(options,query,signal);
+  const records = await ncmSongs(options,songQuery(query).keyword,signal);
   const tracks = ncmTracks(records,options);
   if (records.length && !tracks.length) throw musicError('PROVIDER_UNAVAILABLE','网易云返回的记录缺少可核对的单曲 ID、歌名或歌手');
   if (matchTracks(query, tracks).length) return tracks;
@@ -226,7 +228,7 @@ async function ncmSongs(options, query, signal) {
   return output.data.records.slice(0,100);
 }
 
-function ncmTracks(records,options) {
+function ncmTracks(records,options,artist) {
   const tracks = [];
   for (const r of records) {
     if (!r || !Array.isArray(r.artists)) continue;
@@ -238,9 +240,15 @@ function ncmTracks(records,options) {
       const track = trackFromInput('netease', {id:r.originalId, title:r.name,
         artist:r.artists.map(a => a?.name).filter(Boolean).join(' / '), album:r.album?.name,
         durationMs:r.duration > 0 ? r.duration : undefined, playable:!restricted || clientOnly});
+      const names=a=>[a?.name,...aliases(a),...(artist && a?.id===artist.id ? aliases(artist) : [])];
+      const credited=r.artists.filter(a=>a?.id!==0);
+      track[searchNames]={titles:aliases(r),artists:r.artists.flatMap(names),
+        ...(credited.length<r.artists.length && {credited:credited.flatMap(names)})};
       if (clientOnly) track.clientOnly = true;
       if (restricted && options.builtin) track.catalogRestricted = true;
       if ([1,2,3].includes(r.originCoverType)) track.originCoverType = r.originCoverType;
+      const artworkKey = neteaseArtworkKey(r.album?.picUrl);
+      if (artworkKey) track.artworkKey = artworkKey;
       tracks.push(track);
     } catch (e) { if (e.code !== 'INVALID_INPUT') throw e; }
   }
@@ -248,7 +256,7 @@ function ncmTracks(records,options) {
 }
 
 async function artistMatch(options,query,records,signal) {
-  const text = normalize(query);
+  const text = normalize(songQuery(query).keyword);
   const artists = rows => rows.flatMap(r=>Array.isArray(r?.artists) ? r.artists : [])
     .filter(a=>typeof a?.id === 'string' && a.id.length <= 1024 && !/[\0\r\n]/u.test(a.id) && normalize(a.name));
   let artist = artists(records).filter(a=>text.endsWith(' '+normalize(a.name)) || text.startsWith(normalize(a.name)+' '))
@@ -282,16 +290,25 @@ export async function neteaseWebGet(route, params, fetchImpl, signal) {
     signal?.throwIfAborted();
     throw musicError('PROVIDER_UNAVAILABLE','暂时无法读取网易云网页，请检查网络');
   }
-  if (!response.ok || body?.code !== 200) throw classifySearchError(response.ok ? body?.code : response.status,'');
+  if (!response.ok || body?.code !== 200) throw classifySearchError(response.ok ? body?.code : response.status,String(body?.message || body?.msg || ''));
   return body;
 }
 
-function webTracks(songs,options) {
+// NetEase uses different field names in song search, detail and artist
+// results. Keep only short labels and do not expose provider IDs as aliases.
+function aliases(record) {
+  return [record?.transNames,record?.tns,record?.transName,record?.trans,record?.alias,record?.alia]
+    .flatMap(v=>Array.isArray(v)?v.slice(0,8):[v])
+    .filter(v=>typeof v==='string' && v.length<=180 && !/[\0\r\n]/u.test(v) && v.trim());
+}
+
+export function webTracks(songs,options,artist) {
   if (!Array.isArray(songs)) throw musicError('PROVIDER_UNAVAILABLE','网易云网页未返回歌曲列表');
   return ncmTracks(songs.slice(0,100).map(r=>({
-    originalId:r?.id, name:r?.name, duration:r?.duration ?? r?.dt,
-    artists:r?.artists ?? r?.ar, album:r?.album ?? r?.al, originCoverType:r?.originCoverType
-  })),options);
+    originalId:r?.id, name:r?.name, alias:aliases(r), originCoverType:r?.originCoverType,
+    duration:r?.duration ?? r?.dt,
+    artists:r?.artists ?? r?.ar, album:r?.album ?? r?.al
+  })),options,artist);
 }
 
 function artistHint(text,records) {
@@ -303,55 +320,195 @@ function artistHint(text,records) {
   }
 }
 
+// Cache successful public metadata per provider, never account-specific
+// playback or login results. Repeated requests still occupy separate slots.
+const webCatalogs=new WeakMap();
+async function catalogGet(options,route,params,signal) {
+  signal?.throwIfAborted();
+  if (!webCatalogs.has(options)) webCatalogs.set(options,new Map());
+  const cache=webCatalogs.get(options);
+  const key=route+'?'+new URLSearchParams(params);
+  const hit=cache.get(key);
+  if (hit && hit.until>Date.now()) return hit.data;
+  let data=await neteaseWebGet(route,params,options.fetchImpl,signal);
+  const entries=data.result?.songs ?? data.result?.artists ?? data.songs;
+  if (route==='artist/introduction') data={heading:typeof data.briefDesc==='string' ? data.briefDesc.slice(0,180) : ''};
+  if (data.heading || (Array.isArray(entries) && entries.length)) {
+    cache.set(key,{data,until:Date.now()+120000});
+    if (cache.size>48) cache.delete(cache.keys().next().value);
+  }
+  return data;
+}
+
+// A search result can be a cover crediting the original artist with ID
+// zero. Follow the catalogue's explicit link once, and recheck both IDs,
+// the title and the user's artist before offering the original recording.
+async function originals(query,tracks,details,get,options) {
+  if (matchTracks(query,tracks).some(t=>t.originCoverType===1)) return [];
+  const links=new Map();
+  for (const song of details) {
+    const ref=song?.originSongSimpleData;
+    if (![2,3].includes(song?.originCoverType) || !Number.isSafeInteger(ref?.songId) || ref.songId<=0 ||
+        !Array.isArray(ref.artists) || !tracks.some(t=>t.id===String(song.id) && t.title===song.name) ||
+        tracks.some(t=>t.id===String(ref.songId))) continue;
+    const [candidate]=webTracks([{...ref,id:ref.songId}],options);
+    if (!matchTracks(query,[candidate]).length) continue;
+    const ids=ref.artists.map(a=>a?.id).filter(id=>Number.isSafeInteger(id) && id>0);
+    if (ids.length) links.set(ref.songId,{title:ref.name,ids});
+    if (links.size===5) break;
+  }
+  if (!links.size) return [];
+  const data=await get('song/detail',{ids:JSON.stringify([...links.keys()])});
+  if (!Array.isArray(data.songs)) return [];
+  return webTracks(data.songs.filter(s=>{
+    const ref=links.get(s?.id);
+    const artists=s?.artists ?? s?.ar;
+    return ref && s.originCoverType===1 && ref.title===s.name && Array.isArray(artists) &&
+      ref.ids.every(id=>artists.some(a=>a?.id===id));
+  }),options).filter(t=>matchTracks(query,[t]).length);
+}
+
+// Some Japanese artists list a Latin spelling only in the introductory
+// name block. Never match collaborations or names mentioned in the prose.
+async function profileAlias(artist,hint,get) {
+  const latin=/^\p{Script=Latin}{2,}[-'\p{Script=Latin}]* \p{Script=Latin}{2,}[-'\p{Script=Latin}]*$/u;
+  if (!latin.test(hint) || !/\p{Script=Han}/u.test(artist.name)) return;
+  const {heading}=await get('artist/introduction',{id:artist.id});
+  const block=/^([^()]{1,60})\(([^()]{1,110})\)/u.exec(normalize(heading));
+  if (!block || !sameName(block[1],artist.name)) return;
+  for (const name of block[2].split(/[,、;／/]/u).map(normalize)) {
+    if (!latin.test(name)) continue;
+    if (sameName(name,hint) || sameName(name.split(' ').reverse().join(' '),hint))
+      return {...artist,alias:[hint]};
+  }
+}
+
 async function webSearch(options,query,signal) {
-  const get = (route, params)=>neteaseWebGet(route,params,options.fetchImpl,signal);
-  const search = (s,type,limit)=>get('search/get/web',{s,type,limit,offset:0});
-  const {result} = await search(query,1,50);
-  const songs = result?.songs ?? (result?.songCount===0 ? [] : null);
-  const tracks = webTracks(songs,options);
-  // The search page often omits the cover flag. Enrich just the plausible
-  // recordings in one request, preserving the platform's tie-breaking order.
-  const candidates = matchTracks(query,tracks);
-  if (candidates.length) {
+  const get = (route, params)=>catalogGet(options,route,params,signal);
+  const search = (s,type,limit,offset=0)=>get('search/get/web',{s,type,limit,offset});
+  const request=songQuery(query);
+  if (request.id) {
+    const result=await get('song/detail',{ids:JSON.stringify([Number(request.id)])});
+    return webTracks(result.songs,options).filter(track=>track.id===request.id);
+  }
+  const {result} = await search(request.keyword,1,50);
+  const initial=result?.songs ?? (result?.songCount===0 ? [] : null);
+  let tracks = webTracks(initial,options);
+  const songs=initial.slice(0,50);
+  const first=matchTracks(query,tracks,{suggest:true})[0];
+  const split=splitHint(query,tracks);
+  const words=request.keyword.split(' ');
+  // A literal two-word upload can hide the requested title + artist.
+  // Spend at most one additional song search before the artist lookup.
+  const possiblePair=words.length>1 && (/^\p{Script=Latin}/u.test(words[0]) ||
+    (words.length===2 && /\p{Script=Han}/u.test(words[0])));
+  const collision=!request.title && first && sameName(first.title,request.keyword) && (split || possiblePair);
+  let supplemented=false;
+  if (!first || first.corrected || first.needsChoice || collision) {
+    const title=split?.name || (!request.quoted && possiblePair ? words[0] : '') ||
+      (!request.quoted && !tracks.length && words.length>1 ? words.slice(0,-1).join(' ') : '');
+    const more=!title && songs.length===50 && result?.songCount>songs.length;
+    if (title || more) {
+      supplemented=true;
+      try {
+        // Use the remaining space in webTracks' 100-song window. A new
+        // recording can sit below 50 popular songs with the same name.
+        const page=await search(title || request.keyword,1,100-songs.length,more ? songs.length : 0);
+        const seen=new Set(songs.map(s=>s?.id));
+        for (const s of page.result?.songs || []) {
+          if (seen.has(s?.id)) continue;
+          seen.add(s?.id);
+          songs.push(s);
+        }
+        tracks=webTracks(songs,options);
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (!first || error.code==='RATE_LIMIT') throw error;
+      }
+    }
+  }
+  const enrich = async candidates=>{
+    // One batch for plausible recordings; keep the order of the search.
     const ids = candidates.map(t=>Number(t.id));
     try {
-      const details = webTracks((await get('song/detail',{ids:JSON.stringify(ids)})).songs,options);
+      const data=await get('song/detail',{ids:JSON.stringify(ids)});
+      const details=webTracks(data.songs,options);
       for (const track of tracks) {
         const detail = details.find(d=>d.id===track.id && d.title===track.title && d.artist===track.artist);
         if (detail?.originCoverType) track.originCoverType = detail.originCoverType;
+        if (detail?.[searchNames].credited) track[searchNames].credited=detail[searchNames].credited;
+        if (detail?.artworkKey) track.artworkKey = detail.artworkKey;
       }
+      tracks.unshift(...await originals(query,tracks,data.songs,get,options));
     } catch (err) {
       signal?.throwIfAborted();
       if (err.code==='RATE_LIMIT') throw err;
     }
-    if (matchTracks(query,tracks).length) return tracks;
+  };
+  // The UI only needs the top 25. Check all plausible recordings before
+  // ranking again, or the first unchecked cover could become the winner.
+  const candidates=matchTracks(query,tracks,{suggest:true,limit:100});
+  if (candidates.length) {
+    await enrich(candidates);
+    if (matchTracks(query,tracks,{suggest:true}).length) return tracks;
   }
-  const text = normalize(query);
-  const names = tracks.flatMap(t=>t.artist.split(' / ')).map(normalize);
-  let hint = names.filter(n=>text.endsWith(' '+n) || text.startsWith(n+' '))
-    .sort((a,b)=>b.length-a.length)[0] || artistHint(text,songs);
-  // The caller folds "title - artist" to "title artist". If song search
-  // returned nothing, try the final word as a hint. It still needs to pass
-  // both an exact artist lookup and the original full-query match below.
-  const title = tracks.map(t=>normalize(t.title)).filter(n=>text.startsWith(n+' '))
-    .sort((a,b)=>b.length-a.length)[0];
-  if (!hint && title) hint = text.slice(title.length+1);
-  if (!hint && !tracks.length) hint = text.match(/\s(\S+)$/u)?.[1];
+
+  // A kana title can produce only loose keyword hits or a cover that is
+  // identified as such only by song/detail. A quoted search can have a
+  // different ranking. Verify the results against the original request.
+  if (!supplemented && !request.artist && words.length===1 &&
+      /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(request.keyword)) {
+    const page=await search('「'+request.keyword+'」',1,50);
+    const seen=new Set(songs.map(song=>song?.id));
+    const additional=webTracks(page.result?.songs ?? [],options).filter(t=>!seen.has(Number(t.id)));
+    tracks.push(...additional);
+    const hits=matchTracks(query,additional,{suggest:true,limit:100});
+    if (hits.length) {
+      await enrich(hits);
+      if (selectionMatches(query,tracks).length) return tracks;
+    }
+  }
+
+  const text=normalize(request.keyword);
+  const hint=artistHint(text,songs) || splitHint(query,tracks)?.artist ||
+    (!request.quoted && !tracks.length && text.match(/\s(\S+)$/u)?.[1]);
   if (!hint) return tracks;
   const found = (await search(hint,100,10)).result?.artists;
-  const artist = Array.isArray(found) && found.find(a=>normalize(a?.name)===hint && Number.isSafeInteger(a.id) && a.id>0);
+  if (!Array.isArray(found)) return tracks;
+  const matches=found.filter(a=>Number.isSafeInteger(a?.id) && a.id>0 &&
+    [a.name,...aliases(a)].flatMap(artistNames).some(n=>sameName(n,hint)));
+  // Names can collide. Only attach a confirmed alias to a matching artist
+  // ID, never to another upload credited to the same text.
+  const credits=s=>s?.artists ?? s?.ar ?? [];
+  const credited=(s,id)=>Array.isArray(credits(s)) && credits(s).some(a=>a?.id===id);
+  let artist=matches.find(a=>songs.some(s=>credited(s,a.id))) || matches[0];
+  if (!artist && Number.isSafeInteger(found[0]?.id) && found[0].id>0 &&
+      songs.some(s=>credited(s,found[0].id))) {
+    artist=await profileAlias(found[0],hint,get);
+  }
   if (!artist) return tracks;
-  const top = webTracks((await get('artist/top/song',{id:artist.id})).songs,options);
-  const extra = matchTracks(query,top.filter(t=>t.artist.split(' / ').some(a=>normalize(a)===hint)));
+  if (songs.some(s=>credited(s,artist.id))) {
+    const linked=webTracks(songs,options,artist);
+    const confirmed=matchTracks(query,linked,{limit:100});
+    if (confirmed.length) {
+      tracks=linked;
+      await enrich(confirmed);
+      if (matchTracks(query,tracks).length) return tracks;
+    }
+  }
+  const top=(await get('artist/top/song',{id:artist.id})).songs;
+  const verified=Array.isArray(top) ? top.filter(s=>credited(s,artist.id)) : top;
+  const extra=matchTracks(query,webTracks(verified,options,artist));
   return [...extra,...tracks.filter(t=>!extra.some(e=>e.id===t.id))];
 }
 
-async function qqSearch(key, query, fetchImpl, signal) {
+async function qqPage(key, keyword, page, fetchImpl, signal) {
+  signal?.throwIfAborted();
   let res, body;
   try {
     res = await fetchImpl('https://a.y.qq.com/discover/search', {
       method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+key}, redirect:'error', signal,
-      body:JSON.stringify({params:{keyword:query,type:'0',page:0},comm:{skill_version:'0.0.3'}})
+      body:JSON.stringify({params:{keyword,type:'0',page},comm:{skill_version:'0.0.3'}})
     });
     if (res.ok) body = await res.json();
   } catch {
@@ -362,7 +519,7 @@ async function qqSearch(key, query, fetchImpl, signal) {
   const code = Number(body?.ret ?? 0) || Number(body?.sub_ret ?? 0);
   if (code || !Array.isArray(body?.songs)) throw classifySearchError(code, String(body?.msg ?? ''));
   const tracks = [];
-  for (const song of body.songs.slice(0, 25)) {
+  for (const song of body.songs) {
     if (!song || typeof song !== 'object') continue;
     try {
       // The published search contract supplies MID, title, singer and an optional H5 link.
@@ -371,7 +528,55 @@ async function qqSearch(key, query, fetchImpl, signal) {
     } catch (err) { if (err.code !== 'INVALID_INPUT') throw err; }
   }
   if (body.songs.length && !tracks.length) throw musicError('PROVIDER_UNAVAILABLE','QQ 音乐返回的记录缺少可核对的单曲 MID、歌名或歌手');
-  return tracks;
+  return {tracks,hasMore:body.hasMore===true};
+}
+
+function qqTitle(request, tracks) {
+  if (request.title) return request.artist ? request.title : undefined;
+  const words=request.keyword.split(' ');
+  if (words.length<2) return;
+  // splitHint compares normalized names. Send the original spelling to QQ.
+  const hint=splitHint(request.keyword,tracks);
+  if (!hint) {
+    const eastAsian=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+    const boundary=words.findIndex(word=>eastAsian.test(word)!==eastAsian.test(words[0]));
+    return boundary>0 ? words.slice(0,boundary).join(' ') : words[0];
+  }
+  const count=hint.name.split(' ').length;
+  return (hint.reversed ? words.slice(-count) : words.slice(0,count)).join(' ');
+}
+
+async function qqSearch(key, query, fetchImpl, signal) {
+  const request=songQuery(query);
+  if (request.id) throw musicError('CATALOG_MISS','单曲 ID 仅用于网易云网页查歌，QQ 音乐请填写歌名或歌名和歌手',409);
+  const found=new Map();
+  let keyword=request.keyword, page=0, paged=false, fallback;
+  // One extra page across both keywords and at most one title-only retry.
+  // Always check the combined results against the original title and artist.
+  for (;;) {
+    let reply;
+    try {
+      reply=await qqPage(key,keyword,page,fetchImpl,signal);
+    } catch (error) {
+      if (fallback && error.code==='PROVIDER_UNAVAILABLE') return fallback;
+      throw error;
+    }
+    for (const t of reply.tracks) if (!found.has(t.id)) found.set(t.id,t);
+    const results=[...found.values()];
+    const [best]=selectionMatches(query,results);
+    const collision=!request.title && request.keyword.includes(' ') && sameName(request.keyword,best?.title);
+    if (best && !best.corrected && !best.needsChoice && !collision) return results;
+    if (best) fallback=results;
+    if (reply.hasMore && !paged) {
+      paged=true;
+      page=1;
+      continue;
+    }
+    const title=keyword===request.keyword && qqTitle(request,results);
+    if (!title || title===keyword) return results;
+    keyword=title;
+    page=0;
+  }
 }
 
 function trackFromIndex(provider, item) {
@@ -413,18 +618,22 @@ export function catalogSource(provider, env) {
 
 function remoteSearch(source, provider, keyword, options, signal) {
   const {env, fetchImpl} = options;
+  // A half-width query can return unrelated records before local matching
+  // ever sees the song. Keep case, punctuation and the original queue text.
+  keyword = keyword.replace(/[\u3000\uff61-\uff9f]+/gu,s=>s.normalize('NFKC')).normalize('NFC');
   if (source === 'netease-web') return webSearch(options, keyword, signal);
   if (source === 'netease-cli') return officialSearch(options, keyword, signal);
   if (source === 'qq-api') return qqSearch(env.BILISONGBOX_QQ_API_KEY, keyword, fetchImpl, signal);
+  keyword=songQuery(keyword).keyword;
   if (source === 'web-index') return indexSearch(provider, env.BILISONGBOX_BRAVE_SEARCH_KEY, keyword, fetchImpl, signal);
   return [];
 }
 
 export async function checkCatalog(provider, query, local, options, signal) {
   signal?.throwIfAborted();
-  const keyword = textField(query, 180, '歌曲关键词', true).replace(/\s+-\s+/gu, ' ');
+  const keyword = textField(query, 180, '歌曲关键词', true);
   const source = catalogSource(provider, options.env);
-  const localCount = localMatches(keyword, local).length;
+  const localCount = localMatches(songQuery(keyword).keyword, local).length;
   const result = {source, count:0, matched:0, localCount, authorized:null, searchVerified:false};
   if (source === 'local') {
     return {...result, status:localCount ? 'local_only' : 'not_configured',
@@ -433,11 +642,18 @@ export async function checkCatalog(provider, query, local, options, signal) {
   try {
     const remote = await remoteSearch(source, provider, keyword, options, signal);
     const count = new Set(remote.map(track => track.id)).size;
-    const matches = matchTracks(query, remote);
-    const matched = matches.length;
+    const matches = selectionMatches(query, remote);
+    if (matches[0]?.needsChoice) {
+      const examples=matches.slice(0,3).map(t=>'「'+t.title+'」 · '+t.artist).join('、');
+      return {...result,status:'ready',count,searchVerified:true,
+        authorized:source==='netease-cli'||source==='qq-api'?true:null,
+        detail:'找到相近结果 '+examples+'。请核对歌名和歌手，点歌时可在队列确认。'};
+    }
+    const matched = provider==='qqmusic' ? matchTracks(query, remote,{suggest:true}).length : matches.length;
     const best = matches[0];
     const selection = best ? '。首选「'+best.title+'」 · '+best.artist+
-      (options.builtin ? '' : best.clientOnly ? '，播放权限由桌面客户端核对' : best.playable===false ? '，目录受限，可启用客户端点播' : '') : '';
+      (options.builtin ? '' : best.clientOnly ? '，播放权限由桌面客户端核对' : best.playable===false ? '，目录受限，可启用客户端点播' : '') :
+      matched ? '。只有其他版本，请指定版本后再点歌' : '';
     return {...result, status:count ? 'ready' : 'no_results', count, matched,
       ...(options.builtin && best && {best:{id:best.id,title:best.title,artist:best.artist,...(best.durationMs && {durationMs:best.durationMs})}}),
       authorized:source === 'web-index' || source === 'netease-web' ? null : true, searchVerified:true,
@@ -454,7 +670,7 @@ export async function checkCatalog(provider, query, local, options, signal) {
 export async function searchCatalog(provider, query, local, options, signal) {
   signal?.throwIfAborted();
   const keyword = textField(query, 180, '歌曲关键词', true);
-  const known = localMatches(keyword, local);
+  const known = localMatches(songQuery(keyword).keyword, local);
   const source = catalogSource(provider, options.env);
   let remote = [];
   try {

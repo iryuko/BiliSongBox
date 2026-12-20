@@ -1,4 +1,5 @@
 import metadata from '../package.json' with {type:'json'};
+import { desktopQQ } from './music/qq-play.js';
 import { createSongBox } from './app.js';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -21,15 +22,17 @@ let service;
 let port;
 try {
   try {
-    process.loadEnvFile(fileURLToPath(new URL('../.env', import.meta.url)));
+    if (process.env.BILISONGBOX_DESKTOP_SMOKE !== '1') process.loadEnvFile(fileURLToPath(new URL('../.env', import.meta.url)));
   } catch (err) {
     if (err.code !== 'ENOENT') throw err;
   }
+  if (metadata.songboxAuthOrigin) process.env.BILISONGBOX_AUTH_ORIGIN = metadata.songboxAuthOrigin;
   const raw = process.env.BILISONGBOX_PORT || '17321';
   port = Number(raw);
   if (!Number.isInteger(port) || port < 0 || port > 65535)
     throw new Error('BILISONGBOX_PORT 需要合法端口号');
-  service = await createSongBox({preferWeb:true});
+  service = await createSongBox({preferWeb:true,
+    qqLookup:process.send ? (id,signal)=>desktopQQ(process,id,signal) : undefined});
   const bound = await service.listen(port);
   console.log(
     'BiliSongBox 已启动\n控制台 http://127.0.0.1:' +
@@ -39,12 +42,25 @@ try {
       '/overlay',
   );
   if (process.argv.includes('--open')) openConsole(bound);
-  for (const event of ['SIGINT', 'SIGTERM'])
-    process.once(event, async () => {
-      await service.close();
-    });
+  // Only a child of the desktop app has an IPC channel. The portable
+  // launcher keeps its usual lifetime and can still be stopped with Ctrl+C.
+  const stop = async () => {
+    await service.close();
+    if (process.connected) process.disconnect();
+  };
+  for (const event of ['SIGINT', 'SIGTERM']) process.once(event, stop);
+  if (process.send) {
+    process.once('disconnect', stop);
+    if (process.connected) process.send({type:'ready', port:bound}, err => { if (err) void stop(); });
+    else await stop();
+  }
 } catch (err) {
   if (service) await service.close();
+  if (process.connected) {
+    const message = err.code === 'EADDRINUSE' ? '端口已占用，请退出运行中的旧版点歌机' :
+      err.message.includes('数据目录') ? '另一实例正在使用数据目录，请先退出旧版点歌机' : '本机点歌服务启动失败';
+    process.send({type:'error', message}, () => { if (process.connected) process.disconnect(); });
+  }
   let existing = false;
   if (
     process.argv.includes('--open') &&

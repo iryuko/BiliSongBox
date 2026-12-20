@@ -63,7 +63,8 @@ export class LocalOutput {
       if (!lease) throw new Error('服务未返回播放授权');
       this.lease = lease;
       this.lastPollAt = this.now();
-      this.status = '声音从此标签页输出，请保持页面打开。';
+      this.status = globalThis.document?.documentElement?.dataset.songboxDesktop === '1'
+        ? '点歌台已启用播放。收起窗口后音乐会继续播放。' : '声音从此标签页输出，请保持页面打开。';
     } catch (error) {
       if (this.generation !== generation) return;
       this.status = error.name === 'NotAllowedError' ? '浏览器未放行音频。请允许声音，再点启用。' : error.message;

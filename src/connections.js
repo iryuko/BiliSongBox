@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { roomNumber } from '../web/room-id.js';
+import { authOrigin } from './sources/openlive-http.js';
 import { problem } from './core/queue.js';
 
 const projectFields = {
@@ -6,7 +8,18 @@ const projectFields = {
   accessKeySecret: 'BILI_ACCESS_KEY_SECRET', identityCode: 'BILI_IDENTITY_CODE',
 };
 export function omitLiveRoomEnvironment(env) {
-  for (const key of ['BILI_ROOM_ID', ...Object.values(projectFields)]) delete env[key];
+  for (const key of ['BILI_ROOM_ID', 'BILISONGBOX_AUTH_ORIGIN', ...Object.values(projectFields)]) delete env[key];
+}
+// A published build can supply a public origin, never a developer key. Keep the
+// grant separate from old direct credentials and out of child process env vars.
+const grant = Symbol('approved broadcast room');
+export function roomGrant(env, roomId) {
+  // Retain existing self-managed projects, even if the distribution later adds a service.
+  if (env.BILI_APP_ID && env.BILI_ACCESS_KEY_ID && env.BILI_ACCESS_KEY_SECRET) return null;
+  const origin = authOrigin(env.BILISONGBOX_AUTH_ORIGIN);
+  if (!origin) return null;
+  const saved = env[grant];
+  return {authOrigin:origin, identityCode:saved?.origin === origin && saved.roomId === roomId ? saved.code : ''};
 }
 const privateKey = 'localConnectionOverrides';
 const supported = new Set([...Object.values(projectFields), 'BILISONGBOX_QQ_API_KEY',
@@ -32,16 +45,9 @@ export function inputSettings(old, body, selectProvider) {
   const next = { ...old };
   delete next.sourceMode;
   if (body.roomId !== undefined) {
-    let room = clean(body.roomId,'直播间',250);
-    if (/^(?:https?:\/\/|live\.bilibili\.com\/)/iu.test(room)) {
-      let url;
-      try { url = new URL(room.includes('://') ? room : 'https://' + room); } catch {}
-      const match = url?.pathname.match(/^\/(?:blanc\/)?([1-9]\d*)\/?$/u);
-      if (!match || url.hostname !== 'live.bilibili.com' || url.port || url.username || url.password)
-        throw problem('请粘贴 live.bilibili.com 的直播间网址或数字房号',400);
-      room = match[1];
-    }
-    next.roomId = numericId(room, '直播间数字房号');
+    const room = clean(body.roomId,'直播间',250);
+    next.roomId = room ? roomNumber(room) : '';
+    if (next.roomId===null) throw problem('请粘贴 live.bilibili.com 的直播间网址或数字房号',400);
   }
   if (body.logPath !== undefined) {
     next.logPath = clean(body.logPath, '日志路径', 4096);
@@ -58,15 +64,17 @@ export class Connections {
     this.engine = engine;
     this.env = env;
     this.saved = engine.store.setting(privateKey, {});
+    env[grant] = this.saved.broadcastGrant;
     for (const [key, value] of Object.entries(this.saved)) if (supported.has(key)) env[key] = value;
   }
 
   view() {
     const e = this.env;
+    const managed = roomGrant(e, this.engine.settings.roomId);
     return {
       platform: process.platform,
-      openlive: {appId: e.BILI_APP_ID || '', hasAccessKeyId: !!e.BILI_ACCESS_KEY_ID,
-        hasAccessKeySecret: !!e.BILI_ACCESS_KEY_SECRET, hasIdentityCode: !!e.BILI_IDENTITY_CODE},
+      openlive: {authOrigin:managed?.authOrigin || '', appId: e.BILI_APP_ID || '', hasAccessKeyId: !!e.BILI_ACCESS_KEY_ID,
+        hasAccessKeySecret: !!e.BILI_ACCESS_KEY_SECRET, hasIdentityCode: !!(managed ? managed.identityCode : e.BILI_IDENTITY_CODE)},
       netease: {useWeb: this.engine.builtin && e.BILISONGBOX_NETEASE_WEB === '1',
         useCatalog: e.BILISONGBOX_NCM_CLI === undefined || !!e.BILISONGBOX_NCM_CLI,
         dispatchConfigured: e.BILISONGBOX_NETEASE_HANDOFF !== undefined,
@@ -81,7 +89,18 @@ export class Connections {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw problem('连接配置格式不正确', 400);
     const patch = {};
     let allowed;
-    if (group === 'openlive') {
+    const managed = group === 'openlive' && roomGrant(this.env, nextSettings.roomId);
+    if (managed) {
+      allowed = ['roomId','authOrigin','identityCode','clearCredentials'];
+      if (body.clearCredentials !== undefined && flag(body.clearCredentials, '解除授权')) {
+        patch.broadcastGrant = null;
+      } else {
+        if (body.authOrigin !== managed.authOrigin) throw problem('授权服务已变更，请刷新后重新确认',400);
+        const code = clean(body.identityCode ?? '', '主播身份码') || managed.identityCode;
+        if (!code || !nextSettings.roomId) throw problem('请填写直播间长房号和主播身份码',400);
+        patch.broadcastGrant = {origin:managed.authOrigin, roomId:nextSettings.roomId, code};
+      }
+    } else if (group === 'openlive') {
       allowed = ['roomId', 'logPath', ...Object.keys(projectFields), 'clearCredentials'];
       if (body.clearCredentials !== undefined && flag(body.clearCredentials, '移除项目凭据'))
         for (const key of Object.values(projectFields)) patch[key] = '';
@@ -113,13 +132,14 @@ export class Connections {
     }
     if (Object.keys(body).some(key => !allowed.includes(key))) throw problem('包含不支持的连接设置', 400);
     const saved = { ...this.saved, ...patch };
-    const changed = Object.entries(patch).some(([key, value]) => this.env[key] !== value);
+    const changed = Object.entries(patch).some(([key, value]) => key === 'broadcastGrant'
+      ? JSON.stringify(this.env[grant]) !== JSON.stringify(value) : this.env[key] !== value);
     this.engine.store.transaction(() => {
       this.engine.store.setSetting(privateKey, saved);
-      this.engine.store.setSetting('settings', nextSettings);
+      this.engine.writeSettings(nextSettings);
     });
     this.saved = saved;
-    Object.assign(this.env, patch);
+    for (const [key,value] of Object.entries(patch)) this.env[key==='broadcastGrant' ? grant : key] = value;
     this.engine.settings = nextSettings;
     this.engine.changed();
     return changed;

@@ -12,6 +12,7 @@ export class Catalog {
     this.platforms = [];
     this.localTracks = [];
     this.cache = new Map();
+    id('library-filter').addEventListener('input', () => this.render());
     id('catalog-provider').addEventListener('change', () => {
       this.selectPlatform(id('catalog-provider').value);
     });
@@ -94,31 +95,48 @@ export class Catalog {
 
   render() {
     const catalogs = this.platforms.map(p => this.cache.get(p));
-    const tracks = new Map();
-    for (const track of [...catalogs.flatMap(c => c?.tracks || []), ...this.localTracks]) {
-      tracks.set(JSON.stringify([track.title, track.artist, track.version, track.album]), track);
-    }
+    const tracks = [...catalogs.flatMap(c => c?.tracks || []), ...this.localTracks];
     const message = catalogs.map(c => c?.error).filter(Boolean).join(' ');
-    const key = JSON.stringify([[...tracks.values()], message]);
+    const filter = id('library-filter').value.normalize('NFKC').trim().toLowerCase();
+    const key = JSON.stringify([tracks, message, filter]);
     if (this.viewKey === key) return;
     this.viewKey = key;
-    id('library-count').textContent = tracks.size + ' 首';
-    id('library-note').textContent = message || (tracks.size ? '点选已登记或本机的曲目可填入歌名，也可以直接点其他歌。' : '输入歌名即可从已连接的平台查歌。');
-    id('catalog-tracks').replaceChildren(...[...tracks.values()].map((track) => {
+    id('library-count').textContent = tracks.length + ' 首';
+    id('library-note').textContent = message || (tracks.length ? '点选曲目后点击「加入队列」，即可指定这个版本。' : '输入歌名即可从已连接的平台查歌。');
+    const description = track => byline(providerLabel[track.provider || 'local'], track.artist, track.version, track.album);
+    const label = track => JSON.stringify([track.title,description(track)]);
+    const counts = new Map();
+    for (const track of tracks) counts.set(label(track),(counts.get(label(track)) || 0)+1);
+    const results = tracks.filter(track =>
+      [track.title,description(track),track.id].join(' ').normalize('NFKC').toLowerCase().includes(filter));
+    if (filter) id('library-count').textContent = results.length + ' / ' + tracks.length + ' 首';
+    id('catalog-tracks').replaceChildren(...results.map((track) => {
       const button = element('button', 'track');
       button.type = 'button';
       button.setAttribute('aria-label', '填入' + track.title);
       const info = element('span');
       info.append(element('strong', '', track.title));
-      const line = byline(track.artist, track.version, track.album);
-      if (line) info.append(element('small', '', line));
+      const tag = counts.get(label(track)) > 1 ? '#' + (track.provider ? track.id : track.id.slice(0,8)) : '';
+      const line = byline(description(track),tag);
+      info.append(element('small', '', line));
+      button.setAttribute('aria-description',line);
       const arrow = element('em', '', '↖');
       arrow.setAttribute('aria-hidden', 'true');
       button.append(info, arrow);
       button.addEventListener('click', () => {
-        this.fillQuery([track.title, track.artist].filter(Boolean).join(' '));
+        this.fillQuery([track.title, track.artist].filter(Boolean).join(' '), track, line);
       });
-      return button;
+      if (!track.imported) return button;
+      const item = element('div','imported-track');
+      const remove = element('button','button small outline','移除');
+      remove.type = 'button';
+      remove.setAttribute('aria-label','移除'+track.title+'的副本');
+      remove.onclick = () => {
+        if (confirm('从点歌机移除《'+track.title+'》的副本？原文件将保留。\n'+line))
+          this.run(remove,()=>this.api('/library/remove',{id:track.id}),'已移除曲库副本');
+      };
+      item.append(button,remove);
+      return item;
     }));
   }
 

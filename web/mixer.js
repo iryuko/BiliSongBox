@@ -16,6 +16,7 @@ function slider(name,fallback,update) {
 }
 
 export function createMixer(audio,output,api,notify) {
+  const desktopApp = document.documentElement.dataset.songboxDesktop === '1';
   const panel=id('broadcast-panel');
   const enable=id('broadcast-enable');
   const url=id('broadcast-url');
@@ -42,8 +43,8 @@ export function createMixer(audio,output,api,notify) {
     id('monitor-control').hidden=!live;
     state.dataset.live=String(live);
     if (output.enabled) id('audio-note').textContent=live ?
-      '直播专用音频 · 请保持点歌台标签页打开' :
-      output.active?.started ? (output.active.source || '内置播放器')+' · 本标签页输出' : output.status;
+      (desktopApp?'直播专用音频 · 可收起窗口':'直播专用音频 · 请保持点歌台标签页打开') :
+      output.active?.started ? (output.active.source || '内置播放器')+(desktopApp?' · 应用内输出':' · 本标签页输出') : output.status;
     state.textContent=!enable.checked ? '本机播放' :
       status==='blocked' ? '自动播放受限 · 请在浏览器源中交互点击' :
       status==='unsupported' ? '浏览器源不支持音频 · 请用本机播放' :

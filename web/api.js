@@ -1,13 +1,22 @@
 export function createApi(base = '/api/v1') {
   return async function api(path, body, timeoutMs = 6500) {
-    const options = { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) };
+    const options = { credentials: 'same-origin', cache: 'no-store' };
     if (body !== undefined) {
       options.method = 'POST';
-      options.headers = { 'Content-Type': 'application/json', 'X-Songbox-Request': '1' };
-      options.body = JSON.stringify(body);
+      const upload = path === '/library/import' && body instanceof File;
+      options.headers = { 'Content-Type': upload ? 'application/octet-stream' : 'application/json', 'X-Songbox-Request': '1' };
+      if (upload) options.headers['X-Songbox-Name'] = encodeURIComponent(body.name);
+      options.body = upload ? body : JSON.stringify(body);
     }
-    const response = await fetch(base + path, options);
-    const data = await response.json().catch(() => null);
+    // Some embedded browser sources predate AbortSignal.timeout.
+    const controller = new AbortController();
+    options.signal = controller.signal;
+    const timeout = setTimeout(() => controller.abort(new DOMException('请求超时','TimeoutError')), timeoutMs);
+    let response, data;
+    try {
+      response = await fetch(base + path, options);
+      data = await response.json().catch(() => null);
+    } finally { clearTimeout(timeout); }
     if (!response.ok) {
       const message = data?.message || data?.error?.message || (typeof data?.error === 'string' && data.error);
       throw Object.assign(new Error(message || '本机服务返回 HTTP ' + response.status), { status: response.status });

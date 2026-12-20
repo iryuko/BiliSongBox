@@ -259,3 +259,33 @@ test('真实 MV3 扩展在本机配对，只把目标直播间页面的新弹幕
   const detached = await waitFor((s) => s.browser.status === 'page-connected');
   assert.equal(detached.queue.some((r) => r.requestedBy === '旧容器'), false);
 });
+
+
+test('向导一次点击用扩展在后台静音打开房间，已监听时不重复开页', {timeout:20000},async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'songbox-quick-'));
+  const app=await createSongBox({dataDir:dir,env:{},preferWeb:true});
+  const origin='http://127.0.0.1:'+await app.listen(0);
+  const browser=await chromium.launchPersistentContext(path.join(dir,'profile'),{
+    channel:'chromium',headless:true,args:['--disable-extensions-except='+extension,'--load-extension='+extension],
+  });
+  t.after(async()=>{await browser.close();await app.close();await rm(dir,{recursive:true,force:true});});
+  const worker=browser.serviceWorkers()[0] || await browser.waitForEvent('serviceworker');
+  await browser.route('https://live.bilibili.com/**',route=>route.fulfill({contentType:'text/html',
+    body:'<!doctype html><meta charset="utf-8"><div id="chat-items"></div>'}));
+  const page=await browser.newPage();
+  page.setDefaultTimeout(5500);
+  await page.goto(origin+'/console#connect');
+  await page.waitForSelector('#service-status.online');
+  await page.fill('#room-id','https://live.bilibili.com/1753886867');
+  await page.uncheck('#all-music');
+  await page.click('#connect-all');
+  await page.locator('#guide-live-state').filter({hasText:/正在监听/}).waitFor();
+  const room=browser.pages().find(p=>p.url()==='https://live.bilibili.com/1753886867');
+  assert.ok(room);
+  const muted=await worker.evaluate(async()=>(await chrome.tabs.query({})).some(tab=>tab.mutedInfo.muted));
+  assert.equal(muted,true);
+  await page.click('#connect-all');
+  await page.waitForSelector('#connect-all:enabled');
+  assert.equal(browser.pages().filter(p=>p.url().includes('live.bilibili.com')).length,1);
+  assert.equal((await (await page.request.get(origin+'/api/v1/state')).json()).music.neteaseBrowser,false);
+});

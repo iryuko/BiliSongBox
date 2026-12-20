@@ -61,16 +61,27 @@
     // Only data-msg-id denotes a cross-source message ID. Other renderer keys stay browser-scoped.
     const localId = [row.dataset.dmId, row.dataset.dmid, row.dataset.danmakuId].find(validId);
     const id = platformMessageId ? 'msg:' + platformMessageId : localId ? 'dom:' + localId : null;
-    const mark = id || 'text:' + text;
     const previous = page.nodes.get(row);
-    if (previous === mark) return;
-    page.nodes.set(row, mark);
+    // A renderer can attach IDs after showing the text, or temporarily remove
+    // them on redraw. Compare IDs in the same namespace to detect recycled rows.
+    const changedId = platformMessageId && previous?.platformMessageId
+      ? platformMessageId !== previous.platformMessageId
+      : localId && previous?.localId && localId !== previous.localId;
+    const uid = validId(row.dataset.uid) ? row.dataset.uid : undefined;
+    const changedSender = uid && previous?.uid && uid !== previous.uid;
+    const sameRow = previous?.text === text && !changedId && !changedSender;
+    page.nodes.set(row, {
+      text,
+      uid: uid ?? (sameRow ? previous.uid : undefined),
+      platformMessageId: platformMessageId ?? (sameRow ? previous.platformMessageId : undefined),
+      localId: localId ?? (sameRow ? previous.localId : undefined),
+    });
     if (id) {
       if (page.ids.has(id)) return;
       page.ids.add(id);
       if (page.ids.size > 4096) page.ids.delete(page.ids.values().next().value);
     }
-    if (!emit || previous === 'initial' || !page.lease || Date.now() - page.lastContact > 75000) return;
+    if (!emit || sameRow || previous === 'initial' || !page.lease || Date.now() - page.lastContact > 75000) return;
     const order = /^点歌\s*(.+)$/u.exec(text);
     if (!order || text.length > 512 || order[1].trim().replace(/^(?:qq|wy|网易云|qq音乐|本地)\s+/iu, '').length > 180) return;
     const username = row.dataset.uname || row.querySelector('.user-name')?.textContent || '';
@@ -127,7 +138,7 @@
       if (page.pending.length) void send(page);
     });
     page.observer.observe(panel, { childList: true, subtree: true, characterData: true, attributes: true,
-      attributeFilter: ['data-danmaku', 'data-msg-id', 'data-dm-id', 'data-dmid', 'data-danmaku-id'] });
+      attributeFilter: ['data-danmaku', 'data-uid', 'data-msg-id', 'data-dm-id', 'data-dmid', 'data-danmaku-id'] });
     // Establish a baseline after the room's initial mount; asynchronous history is never walked as live input.
     page.warmup = setTimeout(() => {
       if (current !== page || page.panel !== panel || !panel.isConnected) return;

@@ -1,11 +1,13 @@
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { matchTracks, normalize } from '../core/commands.js';
+import { selectionMatches, sameLabel } from '../core/commands.js';
+import { lookupQQ, qqAudioURL } from './qq-play.js';
+import { RandomSongs } from './random.js';
 import { createDesktopProviders } from './desktop.js';
 import { catalogSource, musicError, neteaseWebGet, songUrl } from './desktop-catalog.js';
 
 const audioType = /^audio\/(mpeg|mp3|aac|mp4|ogg|flac|wav|x-wav|webm)(?:;|$)/i;
-const missing = () => musicError('UNPLAYABLE','网易云未提供这首歌的公开音频，未找到同一歌手的本地文件',422);
+const missing = () => musicError('UNPLAYABLE','网易云未提供这首歌的公开音频',422);
 
 function audioURL(value,base) {
   let url;
@@ -22,7 +24,7 @@ async function webStream(track,options,signal) {
   const entry=browser ? await neteaseBrowser.lookup(track.id,signal)
     : (await neteaseWebGet('song/enhance/player/url',{ids:JSON.stringify([Number(track.id)]),br:320000},fetchImpl,signal)).data?.[0];
   const source=browser?'浏览器':'网易云网页访客';
-  const reject=message=>musicError('UNPLAYABLE',source+message+'，未找到同一歌手的本地文件',422);
+  const reject=message=>musicError('UNPLAYABLE',source+message,422);
   if (!entry || String(entry.id)!==String(track.id)) throw reject('返回的歌曲 ID 不一致');
   if (entry.freeTrialInfo) throw reject('仅获得试听片段');
   if (entry.code!==200 || !entry.url) {
@@ -35,9 +37,10 @@ async function webStream(track,options,signal) {
     (Number.isSafeInteger(entry.time) && entry.time>0 ? entry.time : undefined)};
 }
 
-// Only the numeric ID enters the public player URL. Never forward account
+// Only use platform media hosts for each stream. Never forward account
 // credentials, arbitrary catalog URLs, redirects to song pages, or cookies.
-async function audioResponse(url,range,fetchImpl,signal) {
+async function audioResponse(url,range,fetchImpl,signal,qq=false) {
+  const redirect=qq ? qqAudioURL : audioURL;
   for (let hop=0;hop<4;hop++) {
     const response=await fetchImpl(url,{redirect:'manual',credentials:'omit',signal,
       headers:{'accept-encoding':'identity',...(range ? {range} : {})}});
@@ -45,10 +48,25 @@ async function audioResponse(url,range,fetchImpl,signal) {
       return {response,url};
     await response.body?.cancel();
     const location=response.headers.get('location');
-    if (![301,302,303,307,308].includes(response.status) || !location) throw missing();
-    url=audioURL(location,url);
+    if (![301,302,303,307,308].includes(response.status) || !location) break;
+    url=redirect(location,url);
   }
+  if (qq) throw musicError('UNPLAYABLE','QQ 音乐音频暂时无法播放',422);
   throw missing();
+}
+
+async function resolveQQ(track,options,signal) {
+  songUrl('qqmusic',track.id);
+  const {qqLookup,fetchImpl=fetch}=options;
+  const entry=qqLookup ? await qqLookup(track.id,signal) : await lookupQQ(track.id,fetchImpl,signal);
+  signal.throwIfAborted();
+  if (!entry?.url || entry.id!==track.id || !Number.isSafeInteger(entry.durationMs) ||
+      entry.durationMs<=0 || (track.durationMs && entry.durationMs+4500<track.durationMs))
+    throw musicError('UNPLAYABLE',qqLookup?'QQ 音乐未提供完整音频，请检查内置窗口登录及单曲权限':
+      'QQ 音乐未提供访客可播的完整音频',422);
+  const result=await audioResponse(qqAudioURL(entry.url),'bytes=0-3',fetchImpl,signal,true);
+  await result.response.body?.cancel();
+  return {stream:result.url,durationMs:Math.max(track.durationMs || 0,entry.durationMs),source:'QQ 音乐'};
 }
 
 async function resolveStream(track,options,signal) {
@@ -72,7 +90,7 @@ export async function sendAudio(req,res,local,fetchImpl=fetch) {
   const signal=AbortSignal.any([cancel.signal,stream.signal]);
   const timer=setTimeout(()=>cancel.abort(),10000);
   try {
-    const {response}=await audioResponse(stream.url,range,fetchImpl,signal);
+    const {response}=await audioResponse(stream.url,range,fetchImpl,signal,stream.audioProvider==='qqmusic');
     clearTimeout(timer);
     if (local.stream!==stream || !local.live() || local.job?.action!=='play') {
       await response.body?.cancel();
@@ -91,48 +109,91 @@ export async function sendAudio(req,res,local,fetchImpl=fetch) {
   } finally { clearTimeout(timer); }
 }
 
+// NetEase joins separate singers with " / ". QQ may use "/" or a comma.
+// Keep each full credit in order, including spaces inside a singer's name.
+function sameCredits(a,b) {
+  if (sameLabel(a,b)) return true;
+  const split=value=>String(value || '').split(/\s*[/、，,]\s*/u);
+  const left=split(a),right=split(b);
+  return left.length>1 && left.length===right.length &&
+    left.every((name,i)=>name && sameLabel(name,right[i]));
+}
+
 function sameRecording(track,other) {
-  return normalize(track.title)===normalize(other.title) && normalize(track.artist)===normalize(other.artist);
+  return sameLabel(track.title,other.title) && sameCredits(track.artist,other.artist) &&
+    sameLabel(track.version,other.version);
+}
+
+async function counterpart(catalog,track,signal) {
+  const query=track.title+' - '+track.artist;
+  const results=await catalog.search(query,{signal});
+  const candidates=results.map(t=>sameCredits(track.artist,t.artist) ? {...t,artist:track.artist} : t);
+  return selectionMatches(query,candidates).find(t=>!t.needsChoice && !t.corrected && sameRecording(track,t));
 }
 
 export function builtinProviders(options,local) {
   const catalogs=createDesktopProviders({...options,builtin:true});
-  const [netease]=catalogs;
+  const [netease,qq]=catalogs;
   return catalogs.map(catalog=>{
     const {id,label,listTracks,search,searchUrl,addTrack,testConnection,configureCredentials,startLogin,close}=catalog;
     let resolving;
-    async function locate(track,signal) {
-      const timeout=AbortSignal.any([signal,AbortSignal.timeout(7000)]);
-      let source=track, stream, failure;
-      try {
-        // The QQ search key yields detail pages only. Try the exact same
-        // recording on NetEase if its catalog is configured.
-        if (id==='qqmusic') {
-          source=undefined;
-          if (['netease-web','netease-cli'].includes(catalogSource('netease',options.env))) {
-            const query=track.title+' '+track.artist;
-            try {
-              source=matchTracks(query,await netease.search(query,{signal:timeout})).find(t=>sameRecording(track,t));
-            } catch { timeout.throwIfAborted(); }
+    const hasQQAudio=()=>catalogSource('qqmusic',options.env)==='qq-api';
+    async function locate(track,signal,checkQQ=false,skipNetease=false) {
+      const tryQQ=!track.fromLibrary && checkQQ && id==='netease' && hasQQAudio();
+      const tryNet=!track.fromLibrary && id==='qqmusic' && ['netease-web','netease-cli'].includes(catalogSource('netease',options.env));
+      const deadline=AbortSignal.any([signal,AbortSignal.timeout(7500)]);
+      // Leave the second service time to answer even if the first one stalls.
+      const first=tryQQ || tryNet ? AbortSignal.any([deadline,AbortSignal.timeout(4000)]) : deadline;
+      const issues=[];
+      let qqUrl;
+      async function attempt(provider,timeout,match) {
+        let picked;
+        try {
+          timeout.throwIfAborted();
+          picked=match ? await counterpart(provider,track,timeout) : track;
+          timeout.throwIfAborted();
+          if (!picked) {
+            issues.push(provider===qq?'QQ 音乐未匹配到同一版本':'网易云未匹配到同一版本');
+            return;
           }
-          if (!source) throw musicError('UNPLAYABLE','QQ 音乐查询 Key 仅提供歌曲详情，未找到同一歌手的可播音频',422);
+          if (provider===qq && match) qqUrl=songUrl('qqmusic',picked.id);
+          // QQ search supplies a MID but no duration. Keep the original
+          // recording's full length as a lower bound when switching sources.
+          if (match && track.durationMs>(picked.durationMs || 0)) picked={...picked,durationMs:track.durationMs};
+          const result=provider===qq ? await resolveQQ(picked,options,timeout) :
+            await resolveStream(picked,options,timeout);
+          timeout.throwIfAborted();
+          if (provider===netease && picked.artworkKey)
+            result.artwork={neteaseId:picked.id,artworkKey:picked.artworkKey};
+          return {...result,audioProvider:provider.id};
+        } catch(error) {
+          signal.throwIfAborted();
+          const name=provider===qq?'QQ 音乐':'网易云';
+          const detail=error.code==='UNPLAYABLE' ? error.message :
+            name+(!picked?'补查未完成':'音频连接失败或超时');
+          issues.push(detail);
         }
-        stream=await resolveStream(source,options,timeout);
-      } catch(error) {
-        signal.throwIfAborted();
-        failure=error.code==='UNPLAYABLE' ? error :
-          musicError('UNPLAYABLE','音频连接失败或超时，未找到同一歌手的本地文件',422);
       }
+      let result;
+      if (skipNetease && id==='netease') issues.push('网易云未能开始播放');
+      else result=await attempt(catalog,first,false);
+      if (!result && tryQQ) result=await attempt(qq,deadline,true);
+      if (!result && tryNet) result=await attempt(netease,deadline,true);
       signal.throwIfAborted();
-      if (stream) return stream;
+      if (result) return result;
+      if (track.fromLibrary)
+        throw musicError('UNPLAYABLE',issues.join('。')+'。指定的曲库版本无法播放，已跳过',422);
       const copy=local.listTracks().find(t=>sameRecording(track,t) && local.mediaPath(t.id));
-      if (!copy) throw failure;
-      return {fileId:copy.id,source:'本地同曲'};
+      if (copy) return {fileId:copy.id,source:'本地同曲',audioProvider:'local'};
+      const failure=musicError('UNPLAYABLE',[...issues,'未找到同一歌手的本地文件'].join('。'),422);
+      if (qqUrl) failure.qqUrl=qqUrl;
+      throw failure;
     }
 
     return {
       id,label,listTracks,search,searchUrl,addTrack,configureCredentials,startLogin,close,
       autoSelect:true,builtin:true,searchInBackground:true,
+      ...(id==='netease' && {randomSongs:new RandomSongs(options),hasQQAudio}),
       async probe(args) {
         const info=await catalog.probe(args);
         return {...info,manual:false,available:local.live(),detail:local.live()?'点歌台内置播放器已启用':'请先在点歌台点击「启用播放」'};
@@ -143,21 +204,26 @@ export function builtinProviders(options,local) {
         if (best) {
           try {
             const match=await locate(best,signal);
+            result.catalog.playable=true;
             result.catalog.detail+=!match.stream?'。已找到同一歌手的本地文件':
               match.source==='网易云音乐'?'。网易云公开音频可访问':'。'+match.source+'音频可访问';
           } catch (error) {
+            result.catalog.playable=false;
             result.catalog.detail+='。'+(error.code==='UNPLAYABLE'?error.message:'音频检测超时，请稍后再试');
           }
           result.desktop.detail='';
         }
         return result;
       },
-      async play(track,{attemptId,signal}) {
+      async play(track,{attemptId,signal,checkQQ,skipNetease}) {
         const controller=new AbortController();
         resolving={attemptId,controller};
         try {
-          const source=await locate(track,AbortSignal.any([signal,controller.signal]));
-          if (!controller.signal.aborted) local.assign(track.id,attemptId,source);
+          const source=await locate(track,AbortSignal.any([signal,controller.signal]),checkQQ,skipNetease);
+          if (!controller.signal.aborted && !signal.aborted) {
+            local.assign(track.id,attemptId,source);
+            return source.audioProvider;
+          }
         } catch(error) {
           if (!controller.signal.aborted) throw error;
         } finally {

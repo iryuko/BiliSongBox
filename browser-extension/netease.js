@@ -49,13 +49,20 @@
     finally { checking=false; }
   }
 
-  link.onclick=async event=>{
+  const authorize=async event=>{
     if (!event.isTrusted || panel.hidden) return;
     try {
       if (!(await send('link'))?.ok) return status('没有获得网易云网站权限，仍以访客身份请求。请允许扩展访问 music.163.com。');
       await connect();
     } catch { status('请在扩展管理页重新加载 BiliSongBox，再刷新点歌台。'); }
   };
+  link.onclick=authorize;
+  document.getElementById('connect-all')?.addEventListener('click',event=>{
+    const option=document.getElementById('all-music');
+    if (!event.isTrusted || event.defaultPrevented || !option?.checked || option.parentElement.hidden ||
+        document.getElementById('connect-pane').hidden || !document.getElementById('room-id').value.trim()) return;
+    void authorize(event);
+  });
   check.onclick=async event=>{
     if (!event.isTrusted || panel.hidden || socket?.readyState!==WebSocket.OPEN) return;
     const current=socket;
